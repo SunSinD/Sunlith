@@ -6,13 +6,15 @@ The provider tests run against Android's real calendar provider. They create iso
 
 The distribution APK is version 0.8.2/code 25, nondebuggable and R8 minified,
 with resource shrinking enabled. It contains 2,762,267 bytes and uses the same
-signing certificate as v0.8.1. All 248 JVM unit tests, debug lint and 44 MCP
-companion tests passed (1 live phone test skipped).
+signing certificate as v0.8.1. Application and test sources match commit
+`66ef227`. Only this verification document updates afterward. All 248 JVM unit
+tests, debug lint and 44 MCP companion tests passed (1 live phone test skipped),
+and `npm audit --omit=dev` reported zero vulnerabilities.
 
 | Artifact | SHA256 |
 | --- | --- |
-| Distribution APK | `5287ae88498884ff0e01974709e8ff8a3ad7b8c3b3ec57965be5c64b9b6b8931` |
-| Test APK | `ef5dccdc2ce24fa63dc78b1d89df4d912896d9246afaff01886e6341178fa83b` |
+| Distribution APK | `f8980e3b00091eef66f7ef1a9f80bdc018d4b14bf703460e8c7dad1a8de3603b` |
+| Test APK | `1c826b81678e972670dbc05a4c890340635c010854ce03a1d1e324ed6a209380` |
 | Signing certificate | `059358bfcb9aeccb20258343b6bab48dfb88c8f30c4e19035f4c14d5b3dd9039` |
 
 | Full suite before version bump | API 30 / Android 11 | API 36 / Android 16 |
