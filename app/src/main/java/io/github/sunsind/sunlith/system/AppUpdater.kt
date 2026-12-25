@@ -13,8 +13,6 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonFactoryBuilder
-import com.fasterxml.jackson.core.JsonParser
-import com.fasterxml.jackson.core.JsonToken
 import com.fasterxml.jackson.core.StreamReadConstraints
 import com.fasterxml.jackson.core.StreamReadFeature
 import java.io.ByteArrayInputStream
@@ -27,9 +25,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.net.URISyntaxException
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
@@ -136,11 +131,6 @@ internal object AppUpdateRelease {
     private fun notVerified() = UpdateFailure(UpdateProblem.NOT_VERIFIED)
 }
 
-internal fun strictText(bytes: ByteArray): String? = try {
-    Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-} catch (_: CharacterCodingException) { null }
-
 internal object UpdateJson {
     private const val MAX_DEPTH = 16
     private val factory: JsonFactory = JsonFactoryBuilder()
@@ -152,51 +142,7 @@ internal object UpdateJson {
 
     fun parse(bytes: ByteArray): Any? {
         if (bytes.size > AppUpdateRelease.MAX_METADATA) throw invalid()
-        val text = strictText(bytes) ?: throw invalid()
-        try {
-            factory.createParser(text).use { parser ->
-                val value = read(parser, parser.nextToken() ?: throw invalid(), 1)
-                if (parser.nextToken() != null) throw invalid()
-                return value
-            }
-        } catch (_: IOException) { throw invalid() }
-    }
-
-    private fun read(parser: JsonParser, token: JsonToken, depth: Int): Any? = when (token) {
-        JsonToken.START_OBJECT -> {
-            if (depth > MAX_DEPTH) throw invalid()
-            val map = LinkedHashMap<String, Any?>()
-            while (true) {
-                val next = parser.nextToken() ?: throw invalid()
-                if (next == JsonToken.END_OBJECT) break
-                if (next != JsonToken.FIELD_NAME) throw invalid()
-                val name = parser.currentName() ?: throw invalid()
-                if (map.containsKey(name)) throw invalid()
-                map[name] = read(parser, parser.nextToken() ?: throw invalid(), depth + 1)
-            }
-            map
-        }
-        JsonToken.START_ARRAY -> {
-            if (depth > MAX_DEPTH) throw invalid()
-            val list = ArrayList<Any?>()
-            while (true) {
-                val next = parser.nextToken() ?: throw invalid()
-                if (next == JsonToken.END_ARRAY) break
-                if (list.size >= 1_000) throw invalid()
-                list += read(parser, next, depth + 1)
-            }
-            list
-        }
-        JsonToken.VALUE_STRING -> parser.text
-        JsonToken.VALUE_NUMBER_INT -> when (parser.numberType) {
-            JsonParser.NumberType.INT, JsonParser.NumberType.LONG -> parser.longValue
-            else -> throw invalid()
-        }
-        JsonToken.VALUE_NUMBER_FLOAT -> parser.doubleValue
-        JsonToken.VALUE_TRUE -> true
-        JsonToken.VALUE_FALSE -> false
-        JsonToken.VALUE_NULL -> null
-        else -> throw invalid()
+        return try { factory.parseStrict(bytes, 1_000) } catch (_: IOException) { throw invalid() }
     }
 
     private fun invalid() = UpdateFailure(UpdateProblem.NOT_VERIFIED)
@@ -210,11 +156,7 @@ internal class UpdateResponse(
 }
 
 internal fun interface UpdateTransport {
-    fun open(uri: URI, api: Boolean): UpdateResponse
-
-    fun open(uri: URI, api: Boolean, request: UpdateRequest): UpdateResponse = open(uri, api).also { response ->
-        request.bind { response.close() }
-    }
+    fun open(uri: URI, api: Boolean, request: UpdateRequest): UpdateResponse
 }
 
 internal class UpdateRequest(private val deadline: Long, private val now: () -> Long) : Closeable {
@@ -241,9 +183,6 @@ internal class UpdateRequest(private val deadline: Long, private val now: () -> 
 }
 
 internal object HttpsUpdateTransport : UpdateTransport {
-    override fun open(uri: URI, api: Boolean): UpdateResponse =
-        open(uri, api, UpdateRequest(System.nanoTime() + 35_000_000_000L, System::nanoTime))
-
     override fun open(uri: URI, api: Boolean, request: UpdateRequest): UpdateResponse {
         val connection = uri.toURL().openConnection() as HttpsURLConnection
         request.bind { connection.disconnect() }

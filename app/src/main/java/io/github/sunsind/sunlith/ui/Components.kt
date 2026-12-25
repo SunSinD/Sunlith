@@ -31,8 +31,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sunsind.sunlith.R
-import io.github.sunsind.sunlith.data.CalendarEvent
-import java.time.LocalDate
 
 @Composable
 fun ScreenTopBar(
@@ -54,11 +52,6 @@ fun ScreenTopBar(
         )
         actions()
     }
-}
-
-@Composable
-fun EventCard(event: CalendarEvent, day: LocalDate, f: Formats, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    CalendarEventCard(event, day, f, onClick, modifier)
 }
 
 @Composable

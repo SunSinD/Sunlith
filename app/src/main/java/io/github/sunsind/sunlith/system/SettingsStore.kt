@@ -121,10 +121,6 @@ class SettingsStore(context: Context) {
         get() = choice("day_layout", "cards", setOf("cards", "timeline", "schedule"))
         set(value) { saveChoice("day_layout", value, setOf("cards", "timeline", "schedule")) }
 
-    var dayTimelineZoom: Int
-        get() = prefs.getInt("day_timeline_zoom", 100).coerceIn(50, 200)
-        set(value) { prefs.edit().putInt("day_timeline_zoom", value.coerceIn(50, 200)).apply() }
-
     var weekTimelineZoom: Int
         get() = prefs.getInt("week_timeline_zoom", 100).coerceIn(50, 200)
         set(value) { prefs.edit().putInt("week_timeline_zoom", value.coerceIn(50, 200)).apply() }

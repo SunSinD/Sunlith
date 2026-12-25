@@ -87,7 +87,6 @@ fun SearchScreen(vm: SunlithViewModel) {
         ) {
             when {
                 vm.searchQuery.isBlank() -> item { Hint(stringResource(R.string.search_scope)) }
-                // Loading no longer draws a line under the search field. Results already shown stay while it runs.
                 vm.searchLoading && vm.searchResults.isEmpty() -> item(key = "loading") { ListLoading() }
                 vm.searchResults.isEmpty() -> item { Hint(stringResource(R.string.search_none)) }
             }
@@ -107,7 +106,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.results(events: List<
                 f.dayShortWithYear(day), color = LocalPalette.current.muted, style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 4.dp).semantics { heading() },
             )
-            EventCard(e, day, f, onClick = { vm.open(Screen.Details(e)) })
+            CalendarEventCard(e, day, f, onClick = { vm.open(Screen.Details(e)) })
         }
     }
 }

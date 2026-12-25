@@ -6,8 +6,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.format.ResolverStyle
 import java.util.Locale
 
 /** One row of "Message(s) de l'administration", plus its detail when the portal exposed a validated detail link. */
@@ -104,17 +102,8 @@ internal object SchoolAdminParser {
         return candidates.singleOrNull()
     }
 
-    fun validate(value: String, page: URI, colnet: URI): URI? = try {
-        val trimmed = value.trim()
-        if (trimmed.isEmpty() || trimmed.length > 2000 || trimmed.any { it.isISOControl() } || '\\' in trimmed) null
-        else {
-            val resolved = page.resolve(URI(trimmed.substringBefore('#'))).normalize()
-            val path = resolved.path.orEmpty()
-            if (resolved.scheme == "https" && resolved.host.equals(colnet.host, true) && resolved.port in listOf(-1, 443) && resolved.rawUserInfo == null &&
-                path.lowercase(Locale.ROOT).startsWith(colnet.path.lowercase(Locale.ROOT)) && !path.contains("..") &&
-                path.substringAfterLast('/').equals("affmessdir.asp", true)) resolved else null
-        }
-    } catch (_: Exception) { null }
+    fun validate(value: String, page: URI, colnet: URI): URI? =
+        sameFolder(value, page, colnet)?.takeIf { it.path.substringAfterLast('/').equals("affmessdir.asp", true) }
 
     /** Same-origin pages under the Col.NET folder only (used for redirects and frames). */
     fun sameFolder(value: String, page: URI, colnet: URI): URI? = try {
@@ -150,7 +139,20 @@ internal object SchoolAdminParser {
 
 internal object SchoolNoticeInterpreter {
     private val MONTHS = listOf("janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre")
-    private val DAY_MONTH = Regex("\\b(\\d{1,2})(?:er)?\\s+(${MONTHS.joinToString("|")})\\b(?:\\s+(\\d{4}))?")
+    private const val WEEKDAYS = "lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche"
+    private const val OPT_PREFIX = "(?:(?:du|le|les)\\s+)?(?:(?:$WEEKDAYS)\\s+)?"
+    private const val CONJ_SEP = "(?:\\s*,)?\\s+(?:et|ou|au|a|puis|jusqu'au)\\s+$OPT_PREFIX"
+    private const val PUNCT_SEP = "\\s*[,&/-]\\s*$OPT_PREFIX"
+    private const val INTRODUCER = "(?:\\b(?:du|le|les|des|$WEEKDAYS)\\s+(?:(?:$WEEKDAYS)\\s+)?)"
+    private const val SHARED_DAY = "(?<!\\d\\s?[h:]\\s?)\\b\\d{1,2}(?:er)?(?:$PUNCT_SEP|$CONJ_SEP)"
+    // Earlier days sharing the month, as in "les 13 et 14 novembre" or "du 13 au 15 novembre".
+    // Bare "2 - 13 novembre" or "12, 13 novembre" after a label ("Mise a jour 2 - 13 novembre", "Local 12, 13 novembre")
+    // is ignored unless introduced as a date, joined by a conjunction, compact ("13-14 novembre"), or followed by another shared day.
+    private const val COMPACT_PAIR = "(?<!\\d\\s?[h:]\\s?)\\b\\d{1,2}(?:er)?[-/&]$OPT_PREFIX"
+    private const val CONJ_DAY = "(?<!\\d\\s?[h:]\\s?)\\b\\d{1,2}(?:er)?$CONJ_SEP"
+    private const val SHARED_DAYS = "(?:(?:$INTRODUCER$SHARED_DAY|$COMPACT_PAIR|$CONJ_DAY|$SHARED_DAY(?=$SHARED_DAY))(?:$SHARED_DAY)*)"
+    private val DAY = Regex("\\d+")
+    private val DAY_MONTH = Regex("($SHARED_DAYS)?\\b(\\d{1,2})(?:er)?\\s+(${MONTHS.joinToString("|")})\\b(?:\\s+(\\d{4}))?")
     private val ISO = Regex("\\b(\\d{4})[-/](\\d{2})[-/](\\d{2})\\b")
     private val TRIGGER = Regex("lev[eé]e?s? des cours|cours[^.]{0,400}\\b(?:sont|seront|est|sera) (?:leves|annules|suspendus)|boycott|greve|fermeture du college|college (?:sera |est )?ferme")
     private val CANCEL = Regex("levee des cours|\\b(?:sont|seront) (?:leves|annules|suspendus)\\b|\\b(?:est|sera) ferme\\b|fermeture du college")
@@ -190,12 +192,14 @@ internal object SchoolNoticeInterpreter {
     internal fun dates(normalized: String, reference: LocalDate): List<LocalDate> {
         val found = ArrayList<Pair<Int, LocalDate>>()
         DAY_MONTH.findAll(normalized).forEach { m ->
-            val day = m.groupValues[1].toInt(); val month = MONTHS.indexOf(m.groupValues[2]) + 1
-            val explicit = m.groupValues[3].toIntOrNull()
-            val date = if (explicit != null) runCatching { LocalDate.of(explicit, month, day) }.getOrNull()
-            else (reference.year - 1..reference.year + 1).mapNotNull { y -> runCatching { LocalDate.of(y, month, day) }.getOrNull() }
-                .filter { !it.isBefore(reference.minusDays(60)) }.minByOrNull { it.toEpochDay() }
-            if (date != null) found += m.range.first to date
+            val month = MONTHS.indexOf(m.groupValues[3]) + 1
+            val explicit = m.groupValues[4].toIntOrNull()
+            (DAY.findAll(m.groupValues[1]).map { it.value } + m.groupValues[2]).map { it.toInt() }.forEach { day ->
+                val date = if (explicit != null) runCatching { LocalDate.of(explicit, month, day) }.getOrNull()
+                else (reference.year - 1..reference.year + 1).mapNotNull { y -> runCatching { LocalDate.of(y, month, day) }.getOrNull() }
+                    .filter { !it.isBefore(reference.minusDays(60)) }.minByOrNull { it.toEpochDay() }
+                if (date != null) found += m.range.first to date
+            }
         }
         ISO.findAll(normalized).forEach { m -> runCatching { LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()) }.getOrNull()?.let { found += m.range.first to it } }
         return found.sortedBy { it.first }.map { it.second }.distinct()
@@ -332,7 +336,6 @@ internal object SchoolNoticeInterpreter {
 
     /** Calendar notice items. Class marking separately requires confirmed full-body scope evidence. */
     fun items(notices: List<SchoolCollegeNotice>, english: Boolean): List<SchoolItem> = notices.map { n ->
-        val dateFmt = DateTimeFormatter.ISO_LOCAL_DATE.withResolverStyle(ResolverStyle.STRICT)
         fun t(time: LocalTime) = if (english) time.toString() else if (time.minute == 0) "${time.hour} h" else "${time.hour} h ${"%02d".format(time.minute)}"
         val title = when {
             n.status == SchoolNoticeStatus.UPDATED -> if (english) "Class disruption notice updated (check college notice)" else "Avis de perturbation des cours mis à jour (vérifiez l'avis du Collège)"
@@ -343,15 +346,15 @@ internal object SchoolNoticeInterpreter {
         }
         val notes = buildList {
             add(if (n.status == SchoolNoticeStatus.CONFIRMED) {
-                if (english) "Confirmed by ${n.sender} in the notice of ${n.sourceDate.format(dateFmt)}." else "Confirmé par ${n.sender} dans l'avis du ${n.sourceDate.format(dateFmt)}."
+                if (english) "Confirmed by ${n.sender} in the notice of ${n.sourceDate}." else "Confirmé par ${n.sender} dans l'avis du ${n.sourceDate}."
             } else if (n.status == SchoolNoticeStatus.UPDATED) {
                 if (english) "The earlier disruption notice was corrected. Check the full notice for current arrangements." else "L'avis de perturbation précédent a été corrigé. Vérifiez le texte complet pour les modalités actuelles."
             } else {
-                if (english) "Warning only. This is not a confirmed cancellation (notice of ${n.sourceDate.format(dateFmt)}, ${n.sender})." else "Avertissement seulement. Ce n'est pas une annulation confirmée (avis du ${n.sourceDate.format(dateFmt)}, ${n.sender})."
+                if (english) "Warning only. This is not a confirmed cancellation (notice of ${n.sourceDate}, ${n.sender})." else "Avertissement seulement. Ce n'est pas une annulation confirmée (avis du ${n.sourceDate}, ${n.sender})."
             })
             add((if (english) "Subject: " else "Objet : ") + n.subject)
             n.exceptions.forEach { add((if (english) "Exception: " else "Exception : ") + it) }
-            n.resume?.let { add(if (english) "Classes resume ${it.format(dateFmt)}." else "Reprise des cours le ${it.format(dateFmt)}.") }
+            n.resume?.let { add(if (english) "Classes resume $it." else "Reprise des cours le $it.") }
             add(when {
                 !n.classesMarked -> if (english) "Your classes were not changed. Check which sites and programs the notice covers." else "Vos cours n'ont pas été modifiés. Vérifiez quels lieux et programmes l'avis touche."
                 n.until != null -> if (english) "This notice covers classes starting before ${t(n.until)}. Local edits stay unchanged. Check the exceptions in the notice." else "Cet avis concerne les cours qui commencent avant ${t(n.until)}. Vos modifications sont conservées. Vérifiez les exceptions dans l'avis."

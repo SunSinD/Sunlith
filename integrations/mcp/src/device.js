@@ -30,12 +30,6 @@ const messages = {
   503: 'Sunlith is temporarily unavailable. Open the phone app and try again.'
 };
 const codeMessages = {
-  INVALID_REQUEST: messages[400], BAD_REQUEST: messages[400], VALIDATION_ERROR: messages[400],
-  UNAUTHORIZED: messages[401], FORBIDDEN: messages[403], READ_ONLY: messages[403], CALENDAR_NOT_ALLOWED: messages[403],
-  NOT_FOUND: messages[404], CONFLICT: messages[409], STALE_ETAG: 'The event changed. Read its latest etag before trying again.',
-  SERIES_SCOPE_REQUIRED: 'This is a repeating event. Confirm the whole series and use seriesScope:"series".',
-  RECURRENCE_EXCEPTION: 'This series has exceptions. Sunlith cannot safely change it through this tool.',
-  TOO_LARGE: messages[413], PAYLOAD_TOO_LARGE: messages[413], UNAVAILABLE: messages[503],
   bad_request: messages[400], unauthorized: messages[401], calendar_not_allowed: messages[403], not_found: messages[404],
   revision_mismatch: 'The event changed. Read its latest etag before trying again.',
   operation_conflict: 'This operationId was already used with different details. Reuse the original details or choose a new operationId for a new event.',
@@ -44,8 +38,8 @@ const codeMessages = {
 };
 const blockedReasons = {
   school_managed: 'This event is updated by the school portal. Disconnect the school schedule on the phone before editing it.',
-  series_scope_required: codeMessages.SERIES_SCOPE_REQUIRED,
-  recurrence_exception: codeMessages.RECURRENCE_EXCEPTION,
+  series_scope_required: 'This is a repeating event. Confirm the whole series and use seriesScope:"series".',
+  recurrence_exception: 'This series has exceptions. Sunlith cannot safely change it through this tool.',
   guests: 'This event has guests. Sunlith cannot safely change meetings with invitations through this tool.',
   read_only: messages[403], invalid_provider_data: 'This event has invalid stored calendar data. Review it on the phone before editing.'
 };

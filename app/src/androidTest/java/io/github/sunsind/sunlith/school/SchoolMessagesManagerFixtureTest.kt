@@ -2,9 +2,6 @@ package io.github.sunsind.sunlith.school
 
 import android.Manifest
 import android.app.NotificationManager
-import android.app.job.JobInfo
-import android.app.job.JobScheduler
-import android.app.job.JobWorkItem
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -12,7 +9,6 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.provider.CalendarContract
-import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -20,6 +16,8 @@ import androidx.test.rule.GrantPermissionRule
 import io.github.sunsind.sunlith.R
 import io.github.sunsind.sunlith.data.CalendarRepository
 import io.github.sunsind.sunlith.data.projectSchoolEvents
+import io.github.sunsind.sunlith.insertLocalCalendar
+import io.github.sunsind.sunlith.localCalendarUri
 import io.github.sunsind.sunlith.requireEmulator
 import io.github.sunsind.sunlith.system.AppRefresh
 import java.io.ByteArrayInputStream
@@ -46,7 +44,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -103,7 +100,7 @@ class SchoolMessagesManagerFixtureTest {
             schedule?.let { manager -> runBlocking { withTimeout(TIMEOUT) { manager.onBackground(); manager.disconnect(false) } } }
             AppRefresh.executor.submit {}.get(TIMEOUT, TimeUnit.MILLISECONDS)
         } finally {
-            if (calendar >= 0) context.contentResolver.delete(ContentUris.withAppendedId(calendarUri(), calendar), null, null)
+            if (calendar >= 0) context.contentResolver.delete(localCalendarUri(calendar, fixtureId), null, null)
             if (::base.isInitialized) synchronized(preferences) { preferences.toList() }.forEach { name ->
                 check(base.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit())
                 base.deleteSharedPreferences(name)
@@ -397,7 +394,7 @@ class SchoolMessagesManagerFixtureTest {
         val correctedNotice = corrected.ledger.single { it.item.kind == SchoolNoticeInterpreter.NOTICE_KIND }
         assertEquals(firstNotice.rowId, correctedNotice.rowId)
         assertEquals(firstNotice.uid, correctedNotice.uid)
-        assertTrue(correctedNotice.item.title.contains("mis à jour"))
+        assertTrue(correctedNotice.item.title.contains(if (context.resources.configuration.locales[0].language == "fr") "mis à jour" else "updated"))
         val preservedClass = corrected.ledger.single { it.item.id == course.id }
         assertEquals(owned.single().rowId, preservedClass.rowId)
         assertEquals(owned.single().uid, preservedClass.uid)
@@ -906,19 +903,8 @@ class SchoolMessagesManagerFixtureTest {
     private fun frenchDate(date: LocalDate = today) = "${date.dayOfMonth} ${MONTHS[date.monthValue - 1]} ${date.year}"
 
     private fun createCalendar() {
-        val values = ContentValues().apply {
-            put(Calendars.ACCOUNT_NAME, fixtureId); put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
-            put(Calendars.NAME, fixtureId); put(Calendars.CALENDAR_DISPLAY_NAME, "School messages synthetic fixture")
-            put(Calendars.OWNER_ACCOUNT, fixtureId); put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER)
-            put(Calendars.VISIBLE, 1); put(Calendars.SYNC_EVENTS, 1); put(Calendars.CALENDAR_TIME_ZONE, zone.id)
-        }
-        calendar = ContentUris.parseId(checkNotNull(context.contentResolver.insert(calendarUri(), values)))
+        calendar = insertLocalCalendar(context, fixtureId, "School messages synthetic fixture", fixtureId, timeZone = zone.id, color = null, reminders = false)
     }
-
-    private fun calendarUri() = Calendars.CONTENT_URI.buildUpon()
-        .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
-        .appendQueryParameter(Calendars.ACCOUNT_NAME, fixtureId)
-        .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL).build()
 
     private inner class ClassicFixture {
         var redirect = "accueil.asp"
@@ -993,16 +979,6 @@ class SchoolMessagesManagerFixtureTest {
         override fun getCipherSuite() = "SYNTHETIC"
         override fun getLocalCertificates(): Array<Certificate>? = null
         override fun getServerCertificates(): Array<Certificate> = emptyArray()
-    }
-
-    private class MemoryJobScheduler : JobScheduler() {
-        private val jobs = mutableMapOf<Int, JobInfo>()
-        @Synchronized override fun schedule(job: JobInfo): Int { jobs[job.id] = job; return RESULT_SUCCESS }
-        override fun enqueue(job: JobInfo, work: JobWorkItem) = schedule(job)
-        @Synchronized override fun cancel(jobId: Int) { jobs.remove(jobId) }
-        @Synchronized override fun cancelAll() { jobs.clear() }
-        @Synchronized override fun getAllPendingJobs(): List<JobInfo> = jobs.values.toList()
-        @Synchronized override fun getPendingJob(jobId: Int): JobInfo? = jobs[jobId]
     }
 
     private companion object {

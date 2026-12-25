@@ -5,13 +5,6 @@ export function isTimeZone(value) {
   catch { return false; }
 }
 
-function offsetMinutes(value) {
-  if (value.endsWith('Z')) return 0;
-  const match = value.match(/([+-])(\d{2}):(\d{2})$/);
-  if (!match) return null;
-  return (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3]));
-}
-
 function sameLocalClock(value, zone) {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
   if (!match) return false;
@@ -22,10 +15,8 @@ function sameLocalClock(value, zone) {
 }
 
 export function isValidZonedDateTime(value, zone) {
-  try {
-    const offset = offsetMinutes(value);
-    return offset !== null && sameLocalClock(value, zone);
-  } catch { return false; }
+  try { return sameLocalClock(value, zone); }
+  catch { return false; }
 }
 
 export function isDate(value) {

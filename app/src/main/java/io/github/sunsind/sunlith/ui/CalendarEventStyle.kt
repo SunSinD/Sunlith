@@ -41,7 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -121,7 +120,7 @@ internal class CourseColors(private val slots: Map<String, Int>) {
 
 internal val LocalCourseColors = staticCompositionLocalOf { CourseColors.Empty }
 
-internal fun CalendarEvent.courseKeyOrNull(): String? = school?.courseKey?.takeIf { it.isNotBlank() }
+internal fun CalendarEvent.courseKeyOrNull(): String? = school?.course?.takeIf { it.isNotBlank() }
 
 @Composable
 internal fun rememberCourseColors(eventsByDay: Map<LocalDate, List<CalendarEvent>>, saved: Map<String, Int> = emptyMap()): CourseColors {
@@ -137,7 +136,7 @@ internal fun rememberCourseColors(eventsByDay: Map<LocalDate, List<CalendarEvent
  * Only the school's own status marks a card; its color or title never does.
  */
 internal fun eventColors(event: CalendarEvent, palette: SunlithPalette, courses: CourseColors, dimmed: Boolean = false): EventColors {
-    if (dimmed) return eventColors(event.color, palette, dimmed = true)
+    if (dimmed) return EventColors(palette.raised, palette.muted)
     val base = event.courseKeyOrNull()?.let { courseColors(courses.slot(it), palette.dark) }
         ?: courseColors(preferredCourseSlot("event:${event.title.trim().lowercase(Locale.ROOT)}"), palette.dark)
     return if (event.wholeCardHatched()) base.copy(hatch = hatchColor(base.content)) else base
@@ -280,34 +279,6 @@ private fun Int.toUnspacedScript(): Boolean = when (Character.UnicodeScript.of(t
     Character.UnicodeScript.THAI, Character.UnicodeScript.LAO, Character.UnicodeScript.KHMER,
     Character.UnicodeScript.MYANMAR, Character.UnicodeScript.TIBETAN -> true
     else -> false
-}
-
-/**
- * A solid fill for an event, made from its calendar color so the same event always gets the same fill. Dark themes
- * get a soft pastel and light themes a mid tone; the text is pure black or white, whichever contrasts more, which
- * always gives at least 4.5:1. Events without a color, and [dimmed] ones (dates outside the shown month), use the
- * neutral raised surface instead.
- */
-internal fun eventColors(argb: Int, palette: SunlithPalette, dimmed: Boolean = false): EventColors {
-    if (dimmed) return EventColors(palette.raised, palette.muted)
-    if (argb == 0) return EventColors(palette.raised, palette.ink)
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(argb or 0xFF000000.toInt(), hsv)
-    if (palette.dark) {
-        hsv[1] = (hsv[1] * 0.55f).coerceAtMost(0.5f)
-        hsv[2] = hsv[2].coerceIn(0.72f, 0.86f)
-    } else {
-        hsv[1] = (hsv[1] * 0.75f).coerceAtMost(0.7f)
-        hsv[2] = hsv[2].coerceIn(0.50f, 0.66f)
-    }
-    val fill = Color(android.graphics.Color.HSVToColor(hsv))
-    return EventColors(fill, readableOn(fill))
-}
-
-/** Black or white, whichever has the higher contrast ratio on [fill]. */
-internal fun readableOn(fill: Color): Color {
-    val l = fill.luminance()
-    return if (1.05f / (l + 0.05f) >= (l + 0.05f) / 0.05f) Color.White else Color.Black
 }
 
 /** A ring that fades in while [active] is true. Used to point out the event a date opened on. */

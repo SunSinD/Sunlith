@@ -25,7 +25,6 @@ import java.util.TimeZone
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -182,12 +181,12 @@ class CalendarRepositoryTest {
         repository.saveEvent(EventDraft(calendarId = calendarId, title = "Assignment due", startMillis = CalendarDates.allDayMillis(day.plusDays(1)), endMillis = CalendarDates.allDayMillis(day.plusDays(2)), allDay = true, timeZone = "UTC", reminderMinutes = emptyList()))
         repository.saveEvent(EventDraft(calendarId = calendarId, title = "Weekly lab", startMillis = timed - 28_800_000, endMillis = timed - 18_000_000, timeZone = zone.id, rrule = "FREQ=WEEKLY;COUNT=3", reminderMinutes = listOf(15)))
         val bytes = ByteArrayOutputStream().also { output ->
-            assertEquals(3, IcsTransfer(context, repository).export(output, setOf(calendarId)))
+            assertEquals(3, IcsTransfer(repository).export(output, setOf(calendarId)))
         }.toByteArray()
         assertTrue(bytes.toString(Charsets.UTF_8).contains("BEGIN:VCALENDAR"))
 
         val destination = createTestCalendar()
-        val transfer = IcsTransfer(context, repository)
+        val transfer = IcsTransfer(repository)
         val preview = transfer.inspect(ByteArrayInputStream(bytes))
         assertEquals(3, preview.total)
         assertEquals(3, preview.importable)
@@ -217,7 +216,7 @@ class CalendarRepositoryTest {
     fun distinctUidsRemainDistinctAndUidlessFilesStillDeduplicate() {
         val body = "DTSTART:20270212T170000Z\r\nDTEND:20270212T180000Z\r\nSUMMARY:Same details\r\n"
         val text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:first@test\r\n${body}END:VEVENT\r\nBEGIN:VEVENT\r\nUID:second@test\r\n${body}END:VEVENT\r\nEND:VCALENDAR\r\n"
-        val transfer = IcsTransfer(context, repository)
+        val transfer = IcsTransfer(repository)
         assertEquals(2, transfer.import(text.byteInputStream(), calendarId).imported)
         assertEquals(2, transfer.import(text.byteInputStream(), calendarId).duplicates)
         val withoutUid = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n${body.replace("Same details", "No UID")}END:VEVENT\r\nEND:VCALENDAR\r\n"
@@ -253,7 +252,7 @@ class CalendarRepositoryTest {
             END:VEVENT
             END:VCALENDAR
         """.trimIndent().replace("\n", "\r\n").toByteArray()
-        val transfer = IcsTransfer(context, repository)
+        val transfer = IcsTransfer(repository)
         val preview = transfer.inspect(ByteArrayInputStream(ics))
         assertEquals(0, preview.importable)
         assertTrue(preview.skipped > 0)
@@ -279,20 +278,31 @@ internal fun requireEmulator() {
     }
 }
 
-internal fun insertLocalCalendar(context: Context, name: String, displayName: String, account: String): Long {
+internal fun insertLocalCalendar(
+    context: Context,
+    name: String,
+    displayName: String,
+    account: String,
+    access: Int = Calendars.CAL_ACCESS_OWNER,
+    timeZone: String = TimeZone.getDefault().id,
+    color: Int? = 0xFF9CA3AF.toInt(),
+    reminders: Boolean = true,
+): Long {
     val values = ContentValues().apply {
         put(Calendars.ACCOUNT_NAME, account)
         put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
         put(Calendars.NAME, name)
         put(Calendars.CALENDAR_DISPLAY_NAME, displayName)
         put(Calendars.OWNER_ACCOUNT, account)
-        put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER)
-        put(Calendars.CALENDAR_COLOR, 0xFF9CA3AF.toInt())
-        put(Calendars.CALENDAR_TIME_ZONE, TimeZone.getDefault().id)
+        put(Calendars.CALENDAR_ACCESS_LEVEL, access)
+        if (color != null) put(Calendars.CALENDAR_COLOR, color)
+        put(Calendars.CALENDAR_TIME_ZONE, timeZone)
         put(Calendars.VISIBLE, 1)
         put(Calendars.SYNC_EVENTS, 1)
-        put(Calendars.ALLOWED_REMINDERS, CalendarContract.Reminders.METHOD_ALERT.toString())
-        put(Calendars.MAX_REMINDERS, 5)
+        if (reminders) {
+            put(Calendars.ALLOWED_REMINDERS, CalendarContract.Reminders.METHOD_ALERT.toString())
+            put(Calendars.MAX_REMINDERS, 5)
+        }
     }
     val uri = Calendars.CONTENT_URI.buildUpon()
         .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")

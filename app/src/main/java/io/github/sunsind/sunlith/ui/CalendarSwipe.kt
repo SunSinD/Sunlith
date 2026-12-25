@@ -125,8 +125,7 @@ internal class PeriodSwipeState(private val scope: CoroutineScope) {
 
     /**
      * A new drag. A slide that was already committing to the next period commits now, and the offset is measured
-     * from that period, so the content stays exactly where it is under the finger. Before, the new drag cancelled the
-     * commit and kept dragging the old period, which stopped at the edge halfway through a quick second swipe.
+     * from that period, so the content stays exactly where it is under the finger.
      */
     fun start() {
         val pending = committing

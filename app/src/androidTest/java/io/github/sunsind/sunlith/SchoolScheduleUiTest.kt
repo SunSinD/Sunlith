@@ -24,7 +24,6 @@ import io.github.sunsind.sunlith.school.SchoolAlert
 import io.github.sunsind.sunlith.school.SchoolCalendarChoice
 import io.github.sunsind.sunlith.school.SchoolChangeSummary
 import io.github.sunsind.sunlith.school.SchoolError
-import io.github.sunsind.sunlith.school.SchoolNotificationPreferences
 import io.github.sunsind.sunlith.school.SchoolScheduleController
 import io.github.sunsind.sunlith.school.SchoolScheduleState
 import io.github.sunsind.sunlith.ui.SchoolScheduleScreen
@@ -139,7 +138,7 @@ class SchoolScheduleUiTest {
         controller.state.value = controller.state.value.copy(portalAddress = original, timeZone = "America/Vancouver")
         idle()
         scrollTo(R.string.school_more_options).click()
-        scrollTo(R.string.school_change_connection).click()
+        scrollTo(R.string.school_sign_in_again).click()
         idle()
         find(R.string.school_montmorency)
         val inputs = device.findObjects(By.clazz("android.widget.EditText"))
@@ -161,7 +160,7 @@ class SchoolScheduleUiTest {
         )
         idle()
         scrollTo(R.string.school_more_options).click()
-        scrollTo(R.string.school_change_connection).click()
+        scrollTo(R.string.school_sign_in_again).click()
         idle()
         scrollTo(R.string.school_error_calendar_permission)
         val inputs = device.findObjects(By.clazz("android.widget.EditText"))
@@ -269,7 +268,7 @@ class SchoolScheduleUiTest {
     @Test
     fun removalIsAnExplicitDisconnectChoiceAndDiscardDoesNotApply() {
         show(pending = SchoolChangeSummary(0, 0, 12))
-        find(R.string.school_not_now).click()
+        find(R.string.action_not_now).click()
         idle()
         assertEquals(1, controller.discarded)
         assertEquals(0, controller.applied)
@@ -286,7 +285,7 @@ class SchoolScheduleUiTest {
     fun signingInAgainPreservesTheExistingPortalAccountCalendarAndZone() {
         show()
         scrollTo(R.string.school_more_options).click()
-        scrollTo(R.string.school_change_connection).click()
+        scrollTo(R.string.school_sign_in_again).click()
         idle()
         val inputs = device.findObjects(By.clazz("android.widget.EditText"))
         assertEquals(1, inputs.size)
@@ -512,12 +511,14 @@ class SchoolScheduleUiTest {
             state.value = state.value.copy(connected = true, portalAddress = portalAddress, accountName = username)
         }
         override suspend fun refresh() { }
-        override suspend fun setNotifications(preferences: SchoolNotificationPreferences) {
-            state.value = state.value.copy(notifications = preferences)
+        override suspend fun setNotificationsEnabled(enabled: Boolean) {
+            state.value = state.value.copy(notifications = state.value.notifications.copy(enabled = enabled))
         }
         override suspend fun setCategory(alert: SchoolAlert, enabled: Boolean) {
             categoryChanges += alert to enabled
-            super<SchoolScheduleController>.setCategory(alert, enabled)
+            val current = state.value.notifications
+            state.value = state.value.copy(notifications = current.copy(
+                categories = if (enabled) current.categories + alert else current.categories - alert))
         }
         override suspend fun applyPendingChanges() { applied++; state.value = state.value.copy(pendingChanges = null) }
         override suspend fun discardPendingChanges() { discarded++; state.value = state.value.copy(pendingChanges = null) }

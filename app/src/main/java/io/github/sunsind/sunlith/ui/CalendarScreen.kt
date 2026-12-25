@@ -19,8 +19,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,7 +26,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.foundation.gestures.Orientation
@@ -42,7 +39,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -110,7 +106,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -351,19 +346,7 @@ private class CalendarContext(
         ViewMode.Week -> Math.floorDiv(weekStart(vm.selectedDate, vm.weekStartsMonday).toEpochDay(), 7L)
         ViewMode.Day -> vm.selectedDate.toEpochDay()
     }
-    /** The date that represents the current period (0), or the previous (-1) or next (1) period, matching [SunlithViewModel.step]. */
-    fun dateAt(k: Int): LocalDate {
-        val selected = vm.selectedDate
-        return when (vm.viewMode) {
-            ViewMode.Month -> if (k == 0) selected else {
-                val m = YearMonth.from(selected).plusMonths(k.toLong())
-                if (m == YearMonth.from(today)) today else m.atDay(1)
-            }
-            ViewMode.Week -> selected.plusWeeks(k.toLong())
-            ViewMode.Day -> selected.plusDays(k.toLong())
-        }
-    }
-
+    /** The date that represents [period]: the selected date for the current one, matching [SunlithViewModel.step] for the others. */
     fun dateInPeriod(period: Long): LocalDate = when (vm.viewMode) {
         ViewMode.Month -> {
             val month = YearMonth.of(Math.floorDiv(period, 12L).toInt(), Math.floorMod(period, 12L).toInt() + 1)
@@ -483,7 +466,7 @@ fun CalendarScreen(vm: SunlithViewModel, modifier: Modifier = Modifier) {
     // A swipe or arrow on its way to another period already points Today from where it will land, so the arrow never
     // waits for the slide to settle.
     val periodDirection by remember(vm, mode, c, today) { derivedStateOf {
-        val landing = c.dateAt(swipe.previewSteps)
+        val landing = c.dateInPeriod(c.period + swipe.previewSteps)
         when (mode) {
             ViewMode.Month -> YearMonth.from(landing).let { horizontalTodayDirection(today, it.atDay(1), it.atEndOfMonth()) }
             ViewMode.Week -> when (vm.weekLayout) {
@@ -724,10 +707,10 @@ private fun DrilldownLayoutToggle(vm: SunlithViewModel) {
  * for a frame or two before Details was drawn. Here Details opens with no fade, and the chooser leaves only after
  * the frame that draws Details, so the screen goes straight from the chooser to the event.
  */
-private class ChooserHandoff(val open: (CalendarEvent) -> Unit, val close: () -> Unit)
+internal class ChooserHandoff(val open: (CalendarEvent) -> Unit, val close: () -> Unit)
 
 @Composable
-private fun rememberChooserHandoff(vm: SunlithViewModel, dismiss: () -> Unit): ChooserHandoff {
+internal fun rememberChooserHandoff(vm: SunlithViewModel, dismiss: () -> Unit): ChooserHandoff {
     val scope = rememberCoroutineScope()
     val currentDismiss by rememberUpdatedState(dismiss)
     return remember(vm, scope) {
@@ -1032,7 +1015,7 @@ private fun DayPeriod(c: CalendarContext, modifier: Modifier, date: LocalDate, a
     val layout = vm.activeDayLayout
     val body: @Composable () -> Unit = {
         when (layout) {
-            "timeline" -> TimelinePeriod(c, remember(date) { listOf(date) }, if (active) 0 else 1, showHeaders = false)
+            "timeline" -> TimelinePeriod(c, date, active)
             // A new focus request scrolls this list in place. Remounting it showed an empty frame first.
             "schedule" -> Agenda(c, vm.loadedFrom, vm.loadedTo, vm.agendaDisplay, vm.selectedDate, continuous = true, active = true, compact = true)
             else -> DayCards(c, date, active = active)
@@ -1067,58 +1050,39 @@ private fun DayCards(c: CalendarContext, day: LocalDate, active: Boolean) {
 }
 
 @Composable
-private fun TimelinePeriod(c: CalendarContext, days: List<LocalDate>, k: Int, showHeaders: Boolean, focused: LocalDate = c.vm.selectedDate) {
+private fun TimelinePeriod(c: CalendarContext, day: LocalDate, active: Boolean) {
     val vm = c.vm
-    val first = days.first()
-    val last = days.last()
-    if (!vm.coversRange(first, last)) {
-        if (k == 0 && vm.loadError == null) CalendarLoading() else Box(Modifier.fillMaxSize())
+    if (!vm.coversRange(day, day)) {
+        if (active && vm.loadError == null) CalendarLoading() else Box(Modifier.fillMaxSize())
         return
     }
-    val eventsOn = rememberDayEvents(vm, first, last)
+    val eventsOn = rememberDayEvents(vm, day, day)
     // A Day focus request is handled by the timeline's focus input. The page and its scroll state stay composed.
-    run {
-        val scroll = rememberSaveable(saver = ScrollState.Saver) {
-            ScrollState(if (k == 0 && c.timelineFocus != null) 0 else c.timelineScroll.value)
-        }
-        if (k == 0) LaunchedEffect(scroll) {
-            snapshotFlow { scroll.value }.collect { c.timelineScroll.scrollTo(it) }
-        }
-        var overflowEvents by remember { mutableStateOf(emptyList<CalendarEvent>()) }
-        val chooser = rememberChooserHandoff(vm) { overflowEvents = emptyList() }
-        val owner = remember(c.viewport, c.viewportScope) { Any() }
-        DisposableEffect(c.viewport, owner, k) { onDispose { c.viewport.release(owner) } }
-        val onDirectionChanged: (TodayDirection?) -> Unit = remember(c.viewport, c.viewportScope, owner, k, showHeaders) {
-            { if (k == 0 && showHeaders) c.viewport.report(owner, it, c.viewportScope) }
-        }
-        Timeline(
-            days, eventsOn, focused, c.today, c.f, showHeaders, scroll,
-            autoScroll = k == 0, todayRequest = vm.todayRequest, motion = c.motion,
-            // Week dates are read-only unless the user opts in; Day has its own date strip.
-            onSelectDay = if (showHeaders && vm.weekHeaderSelection) vm::selectAndFocus else null,
-            onOpen = { vm.open(Screen.Details(it)) },
-            onNew = { vm.newEvent(it) },
-            onOverflow = { _, hidden -> overflowEvents = hidden },
-            focus = if (k == 0) c.readyFocus else null,
-            onFocusHandled = c.onFocusHandled,
-            // Columns stay readable even when period swiping is disabled.
-            allowHorizontalScroll = true,
-            groupEmptyHours = showHeaders && vm.groupEmptyHours,
-            zoomPercent = if (showHeaders) vm.weekTimelineZoom else 100,
-            tintToday = showHeaders,
-            sharedMinute = c.timelineMinute,
-            handledTodayRequest = c.timelineTodayHandled,
-            onDirectionChanged = onDirectionChanged,
-            onZoomChange = if (showHeaders) vm::changeWeekTimelineZoom else null,
-        ) {
-            val selected = vm.selectedDate.coerceIn(first, last)
-            Agenda(c, first, last, "all", selected, continuous = false, active = k == 0, compact = vm.viewMode == ViewMode.Day)
-        }
-        if (overflowEvents.isNotEmpty()) TimelineEventList(overflowEvents, c.f, onOpen = chooser.open, onClose = chooser.close)
+    val scroll = rememberSaveable(saver = ScrollState.Saver) {
+        ScrollState(if (active && c.timelineFocus != null) 0 else c.timelineScroll.value)
     }
+    if (active) LaunchedEffect(scroll) {
+        snapshotFlow { scroll.value }.collect { c.timelineScroll.scrollTo(it) }
+    }
+    var overflowEvents by remember { mutableStateOf(emptyList<CalendarEvent>()) }
+    val chooser = rememberChooserHandoff(vm) { overflowEvents = emptyList() }
+    Timeline(
+        remember(day) { listOf(day) }, eventsOn, vm.selectedDate, c.today, c.f, showHeaders = false, scroll,
+        autoScroll = active, todayRequest = vm.todayRequest, motion = c.motion,
+        onSelectDay = null,
+        onOpen = { vm.open(Screen.Details(it)) },
+        onNew = { vm.newEvent(it) },
+        onOverflow = { _, hidden -> overflowEvents = hidden },
+        focus = if (active) c.readyFocus else null,
+        onFocusHandled = c.onFocusHandled,
+        tintToday = false,
+        sharedMinute = c.timelineMinute,
+        handledTodayRequest = c.timelineTodayHandled,
+    ) {
+        Agenda(c, day, day, "all", day, continuous = false, active = active, compact = vm.viewMode == ViewMode.Day)
+    }
+    if (overflowEvents.isNotEmpty()) TimelineEventList(overflowEvents, c.f, onOpen = chooser.open, onClose = chooser.close)
 }
-
-private fun LocalDate.coerceIn(from: LocalDate, to: LocalDate): LocalDate = if (isBefore(from)) from else if (isAfter(to)) to else this
 
 // endregion
 
@@ -1247,7 +1211,6 @@ private fun WeekStrip(c: CalendarContext, date: LocalDate, active: Boolean) {
                 DayCell(
                     day, date == day, day == c.today, true, eventsOn(day), c.f, active && c.highlightToday && day == c.today, c.motion, c.dayMeasurer, Modifier.weight(1f),
                     onSelect = if (vm.viewMode != ViewMode.Week || vm.weekHeaderSelection) onSelect else null,
-                    showPressIndication = vm.viewMode != ViewMode.Week,
                     todayOnly = vm.viewMode == ViewMode.Week,
                 )
             }
@@ -1266,7 +1229,6 @@ private fun dayCircle(): Dp {
 private fun DayCell(
     day: LocalDate, isSelected: Boolean, isToday: Boolean, inMonth: Boolean, events: List<CalendarEvent>, f: Formats,
     pulse: Boolean, motion: Boolean, measurer: TextMeasurer, modifier: Modifier, onSelect: ((LocalDate) -> Unit)?,
-    showPressIndication: Boolean = true,
     /** A Week header marks only the actual today, on its number. The selected date stays in the semantics. */
     todayOnly: Boolean = false,
 ) {
@@ -1317,7 +1279,7 @@ private fun DayCell(
                 }
             }
             .then(if (onSelect == null) Modifier else Modifier.clickable(interactionSource = null,
-                indication = if (showPressIndication) ripple() else null) { onSelect(day) })
+                indication = if (!todayOnly) ripple() else null) { onSelect(day) })
             .clearAndSetSemantics { contentDescription = description; selected = isSelected; if (onSelect != null) role = Role.Button },
     )
 }

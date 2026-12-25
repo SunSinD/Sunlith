@@ -1,5 +1,6 @@
 package io.github.sunsind.sunlith.data
 
+import io.github.sunsind.sunlith.R
 import io.github.sunsind.sunlith.school.SchoolClassLift
 import java.time.Instant
 import java.time.LocalDate
@@ -65,7 +66,6 @@ data class SchoolEventInfo(
     val absences: List<SchoolEventAbsence>,
     val lift: SchoolClassLift? = null,
 ) {
-    val courseKey: String get() = course
     val absenceCoverage: SchoolAbsenceCoverage get() {
         if (absences.isEmpty()) return SchoolAbsenceCoverage.NONE
         if (periods.isEmpty()) return SchoolAbsenceCoverage.FULL
@@ -107,6 +107,10 @@ object CalendarDates {
 
     fun allDayDate(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC).toLocalDate()
 
+    /** All-day dates are stored as UTC midnight. They start at midnight in [zone]. */
+    fun localMillis(millis: Long, allDay: Boolean, zone: ZoneId): Long =
+        if (allDay) allDayDate(millis).atStartOfDay(zone).toInstant().toEpochMilli() else millis
+
     fun duration(startMillis: Long, endMillis: Long, allDay: Boolean): String {
         require(endMillis >= startMillis) { "The event must end after it starts." }
         return if (allDay) {
@@ -129,7 +133,7 @@ object CalendarDates {
     }
 
     fun providerDurationEndMillis(startMillis: Long, duration: String): Long {
-        require(duration.length <= 80 && Regex("\\+?P(?=\\d|T\\d)(?:\\d+W|(?:\\d+D)?(?:T(?=\\d)(?:\\d+H)?(?:\\d+M)?(?:\\d+S)?)?)").matches(duration)) {
+        require(duration.length <= 80 && Regex("\\+?P(?=\\d|T\\d)(?:\\d+W|(?:\\d+D)?(?:T?(?=\\d)(?:\\d+H)?(?:\\d+M)?(?:\\d+S)?)?)").matches(duration)) {
             "The calendar contains a malformed event duration."
         }
         val value = biweekly.util.Duration.parse(duration)
@@ -141,11 +145,12 @@ object CalendarDates {
         original.startMillis == updated.startMillis && original.endMillis == updated.endMillis &&
             original.allDay == updated.allDay && (original.allDay || original.timeZone == updated.timeZone)
 
+    internal fun textTooLong(title: String, description: String, location: String): Boolean =
+        title.length > 1000 || description.length > 100_000 || location.length > 10_000
+
     fun validate(draft: EventDraft) {
         require(draft.title.isNotBlank()) { "Give the event a title." }
-        require(draft.title.length <= 1000 && draft.description.length <= 100_000 && draft.location.length <= 10_000) {
-            "The event details are too long."
-        }
+        require(!textTooLong(draft.title, draft.description, draft.location)) { throw UserError(R.string.editor_too_long, "The event details are too long.") }
         require(draft.endMillis >= draft.startMillis) { "The event must end after it starts." }
         ZoneId.of(draft.timeZone)
         if (draft.allDay) {

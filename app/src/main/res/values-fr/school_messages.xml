@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="school_messages_title">Messages du Collège</string>
-    <string name="school_messages_open">Messages du Collège</string>
     <string name="school_messages_open_sub">Messages de l\'administration Col.NET</string>
     <string name="school_admin_open_notice">Voir l\'avis</string>
-    <string name="school_messages_refresh">Actualiser</string>
     <string name="school_messages_updated">Mis à jour %1$s</string>
     <string name="school_messages_never">Pas encore chargé</string>
     <string name="school_messages_not_connected">Connectez d\'abord l\'horaire scolaire.</string>
@@ -42,7 +40,6 @@
     <string name="school_admin_source">Source : %1$s</string>
     <string name="school_admin_category">Catégorie : %1$s</string>
     <string name="school_admin_posted">Publié le %1$s</string>
-    <string name="school_messages_close">Fermer</string>
     <string name="school_messages_storage">Impossible d\'enregistrer les messages de l\'administration sur ce téléphone.</string>
     <string name="school_alert_administration">Messages de l\'administration</string>
     <plurals name="school_admin_new_messages">

@@ -89,46 +89,54 @@ internal data class SchoolRecord(
 private fun JSONArray.items() = (0 until length()).map { SchoolItem.read(getJSONObject(it)) }
 private fun JSONArray.owned() = (0 until length()).map { SchoolOwned.read(getJSONObject(it)) }
 
-internal class SchoolStore(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "school-connection-v1.bin"))
-    fun load(): SchoolRecord? = synchronized(lock) {
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return@synchronized null
-        try {
-            val data = file.openRead().use { input ->
-                schoolRequire(input.available() <= 12 * 1024 * 1024)
-                input.readBytes()
-            }
-            schoolRequire(data.size >= 29 && data[0] == 1.toByte())
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOfRange(1, 13)))
-            cipher.updateAAD(AAD)
-            SchoolRecord.read(JSONObject(String(cipher.doFinal(data.copyOfRange(13, data.size)), Charsets.UTF_8)))
-        } catch (_: Exception) { throw SchoolFailure(SchoolError.STORAGE) }
+/** One AES-GCM file: a version byte, the 12 byte IV, then the ciphertext. The key never leaves the Android keystore. */
+internal class SchoolEncryptedFile(context: Context, name: String, private val alias: String, aad: String, private val maxBytes: Int) {
+    private val file = AtomicFile(File(context.noBackupFilesDir, name))
+    private val aad = aad.toByteArray(Charsets.UTF_8)
+    fun exists() = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
+    fun read(): String {
+        val data = file.openRead().use { input ->
+            schoolRequire(input.available() <= maxBytes)
+            input.readBytes()
+        }
+        schoolRequire(data.size >= 29 && data[0] == 1.toByte())
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOfRange(1, 13)))
+        cipher.updateAAD(aad)
+        return String(cipher.doFinal(data.copyOfRange(13, data.size)), Charsets.UTF_8)
     }
-    fun save(record: SchoolRecord) = synchronized(lock) {
-        try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            cipher.updateAAD(AAD)
-            val bytes = byteArrayOf(1) + cipher.iv + cipher.doFinal(record.json().toString().toByteArray(Charsets.UTF_8))
-            schoolRequire(bytes.size <= 12 * 1024 * 1024)
-            val stream = file.startWrite()
-            try { stream.write(bytes); file.finishWrite(stream) } catch (e: Exception) { file.failWrite(stream); throw e }
-        } catch (_: Exception) { throw SchoolFailure(SchoolError.STORAGE) }
+    fun write(text: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        cipher.updateAAD(aad)
+        val bytes = byteArrayOf(1) + cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8))
+        schoolRequire(bytes.size <= maxBytes)
+        val stream = file.startWrite()
+        try { stream.write(bytes); file.finishWrite(stream) } catch (e: Exception) { file.failWrite(stream); throw e }
     }
-    fun clear() = synchronized(lock) { file.delete(); if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) throw SchoolFailure(SchoolError.STORAGE) }
+    fun delete() = file.delete()
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setRandomizedEncryptionRequired(true).build())
         }.generateKey()
     }
+}
+
+internal class SchoolStore(context: Context) {
+    private val file = SchoolEncryptedFile(context, "school-connection-v1.bin", "sunlith-school-v1", "sunlith-school-connection-v1", 12 * 1024 * 1024)
+    fun load(): SchoolRecord? = synchronized(lock) {
+        if (!file.exists()) return@synchronized null
+        try { SchoolRecord.read(JSONObject(file.read())) } catch (_: Exception) { throw SchoolFailure(SchoolError.STORAGE) }
+    }
+    fun save(record: SchoolRecord) = synchronized(lock) {
+        try { file.write(record.json().toString()) } catch (_: Exception) { throw SchoolFailure(SchoolError.STORAGE) }
+    }
+    fun clear() = synchronized(lock) { file.delete(); if (file.exists()) throw SchoolFailure(SchoolError.STORAGE) }
     companion object {
         private val lock = Any()
-        private const val ALIAS = "sunlith-school-v1"
-        private val AAD = "sunlith-school-connection-v1".toByteArray(Charsets.UTF_8)
     }
 }

@@ -1,13 +1,12 @@
 package io.github.sunsind.sunlith
 
 import android.Manifest
-import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
-import android.provider.CalendarContract
 import android.provider.CalendarContract.Attendees
 import android.provider.CalendarContract.Calendars
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import io.github.sunsind.sunlith.data.CalendarDates
@@ -144,6 +143,27 @@ class DeviceLinkToolsTest {
             call("update_event", mapOf("calendarId" to allowedId.toString(), "eventId" to id.toString(), "etag" to created["etag"], "title" to "Overwrite"))
         }
         assertEquals("Changed in the app", repository.getEvent(id)!!.title)
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test
+    fun eventDeletedDuringAnUpdateIsReportedAsMissing() {
+        val created = create("lab-vanish-0001", "Vanishing")
+        val id = (created["id"] as String).toLong()
+        var read = false
+        var deleted = false
+        val racing = forwardingCalendarContext(context) { uri ->
+            if (uri.pathSegments == listOf("attendees")) read = true
+            else if (read && !deleted && uri.pathSegments == listOf("calendars")) {
+                deleted = true
+                repository.deleteEvent(id)
+            }
+        }
+        expect("not_found") {
+            DeviceLinkTools(context, CalendarRepository(racing)).call("update_event",
+                mapOf("calendarId" to allowedId.toString(), "eventId" to id.toString(), "etag" to created["etag"], "title" to "Too late"), allowed)
+        }
+        assertTrue("The event must vanish between the read and the save.", deleted)
     }
 
     @Test
@@ -449,26 +469,7 @@ class DeviceLinkToolsTest {
 
     private fun calendar(access: Int): Long {
         val account = "Sunlith link test ${UUID.randomUUID()}"
-        val values = ContentValues().apply {
-            put(Calendars.ACCOUNT_NAME, account)
-            put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
-            put(Calendars.NAME, "sunlith-link-${UUID.randomUUID()}")
-            put(Calendars.CALENDAR_DISPLAY_NAME, "Sunlith link test")
-            put(Calendars.OWNER_ACCOUNT, account)
-            put(Calendars.CALENDAR_ACCESS_LEVEL, access)
-            put(Calendars.CALENDAR_COLOR, 0xFF9CA3AF.toInt())
-            put(Calendars.CALENDAR_TIME_ZONE, TimeZone.getDefault().id)
-            put(Calendars.VISIBLE, 1)
-            put(Calendars.SYNC_EVENTS, 1)
-            put(Calendars.ALLOWED_REMINDERS, CalendarContract.Reminders.METHOD_ALERT.toString())
-            put(Calendars.MAX_REMINDERS, 5)
-        }
-        val uri = Calendars.CONTENT_URI.buildUpon()
-            .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
-            .appendQueryParameter(Calendars.ACCOUNT_NAME, account)
-            .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
-            .build()
-        val id = context.contentResolver.insert(uri, values)?.let(ContentUris::parseId) ?: error("Could not create the test calendar.")
+        val id = insertLocalCalendar(context, "sunlith-link-${UUID.randomUUID()}", "Sunlith link test", account, access = access)
         owned += id to account
         return id
     }

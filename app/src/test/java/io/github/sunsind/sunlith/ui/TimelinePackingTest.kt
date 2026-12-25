@@ -418,6 +418,7 @@ class TimelinePackingTest {
         assertEquals("The list points at the class in progress", morning.id, focusTarget(items, date, zone, now(9 * 60))?.id)
         assertEquals("Then at the next one that has not ended", evening.id, focusTarget(items, date, zone, now(12 * 60))?.id)
         assertEquals("Another date keeps its first event", morning.id, focusTarget(items, date, zone, now(12 * 60) + 86_400_000L)?.id)
+        assertEquals("Without a current time it keeps the first timed event", morning.id, focusTarget(items, date, zone)?.id)
     }
 
     @Test

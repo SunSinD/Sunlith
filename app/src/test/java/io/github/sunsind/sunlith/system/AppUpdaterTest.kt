@@ -134,6 +134,15 @@ class AppUpdaterTest {
         }
         problem(UpdateProblem.NOT_VERIFIED) { UpdateJson.parse(ByteArray(AppUpdateRelease.MAX_METADATA.toInt() + 1) { ' '.code.toByte() }) }
         problem(UpdateProblem.NOT_VERIFIED) { UpdateJson.parse("[".repeat(40).toByteArray()) }
+        fun nested(depth: Int) = ("[".repeat(depth) + "]".repeat(depth)).toByteArray()
+        assertNotNull(UpdateJson.parse(nested(16)))
+        problem(UpdateProblem.NOT_VERIFIED) { UpdateJson.parse(nested(17)) }
+        fun items(count: Int) = List(count) { "0" }.joinToString(",", "[", "]").toByteArray()
+        assertEquals(1_000, (UpdateJson.parse(items(1_000)) as List<*>).size)
+        listOf(items(1_001), "{\"a\":{\"b\":1,\"b\":2}}".toByteArray(), "{} {}".toByteArray(), "{}x".toByteArray(), "{".toByteArray(),
+            ByteArray(0), "9223372036854775808".toByteArray(), "[NaN]".toByteArray(), "{a:1}".toByteArray(), "[1,]".toByteArray()).forEach { bytes ->
+            problem(UpdateProblem.NOT_VERIFIED) { UpdateJson.parse(bytes) }
+        }
         problem(UpdateProblem.NOT_VERIFIED) { UpdateJson.parse(byteArrayOf(0x7b, 0xff.toByte(), 0x7d)) }
     }
 
@@ -394,7 +403,6 @@ class AppUpdaterTest {
         val connecting = CountDownLatch(1)
         val disconnected = CountDownLatch(1)
         val blocked = object : UpdateTransport {
-            override fun open(uri: URI, api: Boolean): UpdateResponse = error("Missing request control")
             override fun open(uri: URI, api: Boolean, request: UpdateRequest): UpdateResponse {
                 request.bind { disconnected.countDown() }
                 connecting.countDown()
@@ -415,7 +423,7 @@ class AppUpdaterTest {
     fun redirectsShareOneOverallDeadline() = runBlocking<Unit> {
         var clock = 0L
         var requests = 0
-        val timed = UpdateTransport { _, _ ->
+        val timed = UpdateTransport { _, _, _ ->
             requests++
             clock += 31_000_000_000L
             redirect(AppUpdateRelease.LATEST_URL)
@@ -648,7 +656,7 @@ class AppUpdaterTest {
     private class FakeTransport : UpdateTransport {
         val routes = mutableMapOf<String, () -> UpdateResponse>()
         val requests = mutableListOf<Pair<String, Boolean>>()
-        override fun open(uri: URI, api: Boolean): UpdateResponse {
+        override fun open(uri: URI, api: Boolean, request: UpdateRequest): UpdateResponse {
             synchronized(requests) { requests += uri.toString() to api }
             return routes[uri.toString()]?.invoke() ?: UpdateResponse(404, null, null, 0, ByteArrayInputStream(ByteArray(0)))
         }

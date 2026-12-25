@@ -42,12 +42,7 @@ class NotificationPermissionRecoveryTest {
         val device = UiDevice.getInstance(instrumentation)
         assertEquals("Revoke POST_NOTIFICATIONS before starting this instrumentation process.", PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS))
         val settings = SettingsStore(context)
-        val oldReminders = settings.remindersEnabled
-        val oldChosen = settings.hasChosenCalendars
-        val oldCalendars = settings.selectedCalendarIds
         val prefs = context.getSharedPreferences("sunlith_ui", Context.MODE_PRIVATE)
-        val oldAsked = if (prefs.contains("notify_asked")) prefs.getBoolean("notify_asked", false) else null
-        val oldAiIntro = if (prefs.contains("ai_intro_done")) prefs.getBoolean("ai_intro_done", false) else null
         val account = "Sunlith permission test ${UUID.randomUUID()}"
         val calendarId = insertLocalCalendar(context, "sunlith-permission-test", "Sunlith permission test", account)
         val repository = CalendarRepository(context)
@@ -78,11 +73,6 @@ class NotificationPermissionRecoveryTest {
         } finally {
             activity?.let { current -> instrumentation.runOnMainSync { current.finish() } }
             context.contentResolver.delete(localCalendarUri(calendarId, account), null, null)
-            settings.remindersEnabled = oldReminders
-            settings.hasChosenCalendars = oldChosen
-            settings.selectedCalendarIds = oldCalendars
-            prefs.edit().apply { if (oldAsked == null) remove("notify_asked") else putBoolean("notify_asked", oldAsked) }.commit()
-            prefs.edit().apply { if (oldAiIntro == null) remove("ai_intro_done") else putBoolean("ai_intro_done", oldAiIntro) }.commit()
             preferenceSnapshot.restore()
         }
     }

@@ -1,6 +1,5 @@
 package io.github.sunsind.sunlith
 
-import android.Manifest
 import android.app.LocaleManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -44,7 +43,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.testTag
@@ -78,7 +76,6 @@ import io.github.sunsind.sunlith.ui.periodSwipe
 import androidx.compose.ui.layout.onSizeChanged
 import io.github.sunsind.sunlith.ui.PagedPeriod
 import io.github.sunsind.sunlith.ui.rememberPeriodSwipe
-import io.github.sunsind.sunlith.ui.focusTarget
 import io.github.sunsind.sunlith.ui.Timeline
 import io.github.sunsind.sunlith.ui.awaitScrollable
 import io.github.sunsind.sunlith.ui.ContinuousTimeline
@@ -119,11 +116,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CalendarRefinementTest {
     @get:Rule
-    val permissions: GrantPermissionRule = GrantPermissionRule.grant(*buildList {
-        add(Manifest.permission.READ_CALENDAR)
-        add(Manifest.permission.WRITE_CALENDAR)
-        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-    }.toTypedArray())
+    val permissions: GrantPermissionRule = computerConnectionPermissions()
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private lateinit var context: Context
@@ -230,14 +223,7 @@ class CalendarRefinementTest {
         val request = vm.dayFocusRequest
         val previous = requireNotNull(activity)
         instrumentation.runOnMainSync { previous.recreate() }
-        awaitState("The recreated calendar must resume") {
-            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                .filterIsInstance<MainActivity>().firstOrNull { it !== previous }?.let {
-                    activity = it
-                    vm = ViewModelProvider(it)[SunlithViewModel::class.java]
-                    true
-                } ?: false
-        }
+        awaitNewActivity(previous, "The recreated calendar must resume")
         onMain {
             assertTrue(vm.keepSelectedDate)
             assertEquals(chosen.plusDays(1), vm.selectedDate)
@@ -249,17 +235,6 @@ class CalendarRefinementTest {
             assertEquals(ViewMode.Month, vm.viewMode)
             assertEquals(chosen, vm.selectedDate)
         }
-    }
-
-    @Test
-    fun todayFocusUsesTheFirstTimedEventEvenIfItHasAlreadyEnded() {
-        val day = LocalDate.now()
-        val zone = ZoneId.systemDefault()
-        fun event(id: Long, hour: Int) = CalendarEvent(id, calendarId, "Event $id", "", "",
-            day.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli(),
-            day.atTime(hour, 30).atZone(zone).toInstant().toEpochMilli(), false, zone.id)
-        val first = event(1, 0)
-        assertEquals(first, focusTarget(listOf(event(2, 23), first), day, zone))
     }
 
     @Test
@@ -1003,14 +978,7 @@ class CalendarRefinementTest {
         if (Build.VERSION.SDK_INT >= 33) {
             val previous = requireNotNull(activity)
             context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags("ar")
-            awaitState("The RTL activity must resume") {
-                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                    .filterIsInstance<MainActivity>().firstOrNull { it !== previous }?.let {
-                        activity = it
-                        vm = ViewModelProvider(it)[SunlithViewModel::class.java]
-                        true
-                    } ?: false
-            }
+            awaitNewActivity(previous, "The RTL activity must resume")
         }
         val rtl = context.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
         val localized = requireNotNull(activity).resources
@@ -1162,37 +1130,35 @@ class CalendarRefinementTest {
 
     @Test
     fun dayTimelineAlreadyAtTodayAllowsImmediateHorizontalPagingAndReversal() {
-        listOf(1).forEach { days ->
-            onMain {
-                vm.changeNavigationAnimation(true)
-                vm.changeDayLayout("timeline")
-                vm.changeViewMode(ViewMode.Day)
-                vm.goToday()
-            }
-            awaitState("The $days-day timeline must load today") { vm.loaded && !vm.loadingEvents && vm.selectedDate == vm.today }
-            SystemClock.sleep(650)
-            val original = vm.selectedDate
-            fun area(): Rect = requireNotNull(stableBounds(By.pkg(context.packageName).res("calendar_timeline")))
-            val todayArea = area()
-            horizontalSwipe(area(), true)
-            awaitState("The $days-day timeline must page away") { vm.selectedDate == original.plusDays(days.toLong()) }
-            val ready = java.util.concurrent.CountDownLatch(1)
-            val requestedAt = SystemClock.uptimeMillis()
-            instrumentation.runOnMainSync {
-                vm.goToday()
-                Choreographer.getInstance().postFrameCallback {
-                    Choreographer.getInstance().postFrameCallback { ready.countDown() }
-                }
-            }
-            assertTrue("Today must render without waiting for UI idleness", ready.await(2, java.util.concurrent.TimeUnit.SECONDS))
-            val delay = SystemClock.uptimeMillis() - requestedAt
-            assertTrue("The first gesture must start inside the former 300 ms no-op animation: $delay ms", delay < 250)
-            horizontalSwipe(todayArea, true)
-            instrumentation.sendStatus(0, Bundle().apply { putString("stream", "SUNLITH_TODAY_SWIPE_DELAY_MS=$days:$delay\n") })
-            awaitState("The first gesture immediately after Today must page the $days-day timeline") { vm.selectedDate == original.plusDays(days.toLong()) }
-            horizontalSwipe(area(), false)
-            awaitState("The $days-day timeline must immediately reverse after Today") { vm.selectedDate == original }
+        onMain {
+            vm.changeNavigationAnimation(true)
+            vm.changeDayLayout("timeline")
+            vm.changeViewMode(ViewMode.Day)
+            vm.goToday()
         }
+        awaitState("The 1-day timeline must load today") { vm.loaded && !vm.loadingEvents && vm.selectedDate == vm.today }
+        SystemClock.sleep(650)
+        val original = vm.selectedDate
+        fun area(): Rect = requireNotNull(stableBounds(By.pkg(context.packageName).res("calendar_timeline")))
+        val todayArea = area()
+        horizontalSwipe(area(), true)
+        awaitState("The 1-day timeline must page away") { vm.selectedDate == original.plusDays(1) }
+        val ready = java.util.concurrent.CountDownLatch(1)
+        val requestedAt = SystemClock.uptimeMillis()
+        instrumentation.runOnMainSync {
+            vm.goToday()
+            Choreographer.getInstance().postFrameCallback {
+                Choreographer.getInstance().postFrameCallback { ready.countDown() }
+            }
+        }
+        assertTrue("Today must render without waiting for UI idleness", ready.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        val delay = SystemClock.uptimeMillis() - requestedAt
+        assertTrue("The first gesture must start inside the former 300 ms no-op animation: $delay ms", delay < 250)
+        horizontalSwipe(todayArea, true)
+        instrumentation.sendStatus(0, Bundle().apply { putString("stream", "SUNLITH_TODAY_SWIPE_DELAY_MS=1:$delay\n") })
+        awaitState("The first gesture immediately after Today must page the 1-day timeline") { vm.selectedDate == original.plusDays(1) }
+        horizontalSwipe(area(), false)
+        awaitState("The 1-day timeline must immediately reverse after Today") { vm.selectedDate == original }
     }
 
     @Test
@@ -1361,9 +1327,16 @@ class CalendarRefinementTest {
         device.waitForIdle()
     }
 
-    private fun timelinePagingArea(timeline: Rect): Rect =
-        // The divider above the hours belongs to the pager, outside the columns' sideways scroll.
-        Rect(timeline.left, timeline.top - 1, timeline.right, timeline.top)
+    private fun awaitNewActivity(previous: ComponentActivity, message: String) {
+        awaitState(message) {
+            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().firstOrNull { it !== previous }?.let {
+                    activity = it
+                    vm = ViewModelProvider(it)[SunlithViewModel::class.java]
+                    true
+                } ?: false
+        }
+    }
 
     private fun horizontalSwipe(bounds: Rect, forward: Boolean) {
         val left = bounds.left + bounds.width() / 6

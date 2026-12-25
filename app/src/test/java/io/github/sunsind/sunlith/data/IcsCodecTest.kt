@@ -3,6 +3,7 @@ package io.github.sunsind.sunlith.data
 import biweekly.Biweekly
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -211,8 +212,58 @@ class IcsCodecTest {
         assertEquals(25 * 3_600_000L, nonrecurring.events.single().draft.endMillis - nonrecurring.events.single().draft.startMillis)
     }
 
-    @Test(expected = IllegalArgumentException::class)
+    @Test
     fun malformedProviderDurationIsRejectedInsteadOfBecomingZeroLength() {
-        CalendarDates.providerDurationEndMillis(0, "P1")
+        listOf("P1", "P", "PT", "P1DT", "P3600", "PS", "3600S", "-P3600S", "P1H2D", "P1S2M", "P3600S ", "P99999999999S").forEach { duration ->
+            assertThrows(duration, IllegalArgumentException::class.java) { CalendarDates.providerDurationEndMillis(0, duration) }
+        }
+    }
+
+    @Test
+    fun providerDurationAcceptsAndroidSecondsWithoutTheTimeMarker() {
+        mapOf("P3600S" to 3_600L, "PT3600S" to 3_600L, "+P3600S" to 3_600L, "P0S" to 0L, "P15M" to 900L, "P1H30M" to 5_400L,
+            "PT1H30M" to 5_400L, "P1D" to 86_400L, "P1DT3600S" to 90_000L, "P1D3600S" to 90_000L, "P2W" to 1_209_600L).forEach { (duration, seconds) ->
+            assertEquals(duration, seconds * 1000, CalendarDates.providerDurationEndMillis(0, duration))
+        }
+    }
+
+    private fun exportWithDates(exdate: String?, rdate: String? = null, zone: String = "America/Toronto"): String {
+        val start = ZonedDateTime.of(2026, 1, 5, 9, 0, 0, 0, ZoneId.of(zone)).toInstant().toEpochMilli()
+        val draft = EventDraft(calendarId = 1, title = "Weekly", startMillis = start, endMillis = start + 3_600_000, timeZone = zone, rrule = "FREQ=WEEKLY;COUNT=10")
+        val stored = StoredEvent(draft, "dates@test", exdate = exdate, rdate = rdate, originalDuration = "P3600S")
+        assertTrue(IcsCodec.exportable(stored))
+        return Biweekly.write(IcsCodec.buildCalendar(listOf(stored))).go().replace("\r\n ", "")
+    }
+
+    @Test
+    fun exportedProviderDateListsKeepTheirInstants() {
+        fun excluded(text: String) = Biweekly.parse(text).first().events.single().exceptionDates.flatMap { it.values }.map { it.toInstant() }.toSet()
+        val first = Instant.parse("2026-01-12T14:00:00Z")
+        val summer = Instant.parse("2026-07-06T13:00:00Z")
+        listOf("America/Toronto;20260112T090000,20260706T090000", "TZID=America/Toronto:20260112T090000,20260706T090000",
+            "20260112T140000Z,20260706T130000Z", "America/Toronto;20260112T140000Z,20260706T090000",
+            "America/Toronto;20260112T090000\n20260706T130000Z", "America/Vancouver;20260112T060000,20260706T060000").forEach { raw ->
+            val text = exportWithDates(raw)
+            assertEquals(raw, setOf(first, summer), excluded(text))
+            assertTrue(raw, text.contains("DURATION:PT3600S"))
+        }
+        val added = exportWithDates(null, "America/Toronto;20260107T090000")
+        assertEquals(Instant.parse("2026-01-07T14:00:00Z"), Biweekly.parse(added).first().events.single().recurrenceDates.single().dates.single().toInstant())
+        assertTrue(exportWithDates("20260112").contains("EXDATE;VALUE=DATE:20260112"))
+    }
+
+    @Test
+    fun unsupportedProviderRowsAreNotExportable() {
+        val draft = EventDraft(calendarId = 1, title = "Weekly", startMillis = 0, endMillis = 3_600_000, timeZone = "UTC", rrule = "FREQ=WEEKLY")
+        val stored = StoredEvent(draft, "bad@test")
+        assertTrue(IcsCodec.exportable(stored))
+        assertTrue(IcsCodec.exportable(stored.copy(originalInstanceTime = 0, originalId = 7)))
+        assertFalse(IcsCodec.exportable(stored.copy(exdate = "Not_A_Zone;20260105T090000")))
+        assertFalse(IcsCodec.exportable(stored.copy(exdate = "America/Toronto;")))
+        assertFalse(IcsCodec.exportable(stored.copy(exdate = "TZID=America/Toronto")))
+        assertFalse(IcsCodec.exportable(stored.copy(exdate = "America/Toronto;20260112T090000,")))
+        assertFalse(IcsCodec.exportable(stored.copy(exdate = "America/Toronto;not-a-date")))
+        assertFalse(IcsCodec.exportable(stored.copy(rdate = "UTC;20260105T090000;extra")))
+        assertFalse(IcsCodec.exportable(stored.copy(draft = draft.copy(rrule = "FREQ=WEEKLY;COUNT=0"))))
     }
 }

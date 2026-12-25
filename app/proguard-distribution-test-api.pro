@@ -504,6 +504,8 @@
     int action_done;
     int action_edit;
     int action_new_event;
+    int action_not_now;
+    int action_refresh;
     int action_next_day;
     int action_next_month;
     int action_next_week;
@@ -610,7 +612,6 @@
     int school_alert_teacher_absences;
     int school_alert_teachers;
     int school_apply;
-    int school_change_connection;
     int school_choose_institution;
     int school_connect;
     int school_disconnect;
@@ -621,14 +622,12 @@
     int school_error_sign_in;
     int school_link_title;
     int school_messages_not_connected;
-    int school_messages_open;
-    int school_messages_refresh;
     int school_messages_section_main;
     int school_messages_storage;
+    int school_messages_title;
     int school_messages_updated;
     int school_montmorency;
     int school_more_options;
-    int school_not_now;
     int school_notifications;
     int school_notifications_blocked;
     int school_open_android_settings;
@@ -742,7 +741,7 @@
     java.lang.String getTitle();
 }
 -keep,allowoptimization,allowobfuscation class io.github.sunsind.sunlith.data.IcsTransfer {
-    <init>(android.content.Context,io.github.sunsind.sunlith.data.CalendarRepository);
+    <init>(io.github.sunsind.sunlith.data.CalendarRepository);
     int export(java.io.OutputStream,java.util.Set);
     io.github.sunsind.sunlith.data.ImportReport import(java.io.InputStream,long);
     io.github.sunsind.sunlith.data.ImportPreview inspect(java.io.InputStream);
@@ -765,7 +764,6 @@
     io.github.sunsind.sunlith.data.SchoolEventInfo copy$default(io.github.sunsind.sunlith.data.SchoolEventInfo,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.util.List,java.util.List,io.github.sunsind.sunlith.school.SchoolClassLift,int,java.lang.Object);
     io.github.sunsind.sunlith.data.SchoolAbsenceCoverage getAbsenceCoverage();
     java.lang.String getCourse();
-    java.lang.String getCourseKey();
     io.github.sunsind.sunlith.school.SchoolClassLift getLift();
     java.util.List getPeriods();
 }
@@ -1112,7 +1110,6 @@
 -keep,allowoptimization,allowobfuscation class io.github.sunsind.sunlith.school.SchoolMessagesController {
     kotlinx.coroutines.flow.StateFlow getState();
     java.lang.Object loadPortalLinks(kotlin.coroutines.Continuation);
-    java.lang.Object portalLinks(kotlin.coroutines.Continuation);
     java.lang.Object refresh(kotlin.coroutines.Continuation);
     java.lang.Object resolvePortalLink(java.lang.String,kotlin.coroutines.Continuation);
 }
@@ -1247,7 +1244,6 @@
     kotlinx.coroutines.flow.StateFlow getState();
     java.lang.Object refresh(kotlin.coroutines.Continuation);
     java.lang.Object setCategory(io.github.sunsind.sunlith.school.SchoolAlert,boolean,kotlin.coroutines.Continuation);
-    java.lang.Object setNotifications(io.github.sunsind.sunlith.school.SchoolNotificationPreferences,kotlin.coroutines.Continuation);
     java.lang.Object setNotificationsEnabled(boolean,kotlin.coroutines.Continuation);
 }
 -keep,allowoptimization,allowobfuscation class io.github.sunsind.sunlith.school.SchoolScheduleManager {
@@ -1262,7 +1258,6 @@
     java.lang.Object refreshForJob$app_distribution(long,kotlin.coroutines.Continuation);
     java.lang.Object refreshForJob$app_distribution$default(io.github.sunsind.sunlith.school.SchoolScheduleManager,long,kotlin.coroutines.Continuation,int,java.lang.Object);
     java.lang.Object setCategory(io.github.sunsind.sunlith.school.SchoolAlert,boolean,kotlin.coroutines.Continuation);
-    java.lang.Object setNotifications(io.github.sunsind.sunlith.school.SchoolNotificationPreferences,kotlin.coroutines.Continuation);
     java.lang.Object setNotificationsEnabled(boolean,kotlin.coroutines.Continuation);
     java.lang.Object syncCachedNotices$app_distribution(kotlin.coroutines.Continuation);
 }
@@ -1397,7 +1392,6 @@
     boolean getCollapseCalendarOnScroll();
     java.util.Map getCourseColorSlots();
     java.lang.String getDayLayout();
-    int getDayTimelineZoom();
     boolean getGroupEmptyHours();
     boolean getHasChosenCalendars();
     boolean getKeepSelectedDate();
@@ -1425,7 +1419,6 @@
     void setCollapseCalendarOnScroll(boolean);
     void setCourseColorSlots(java.util.Map);
     void setDayLayout(java.lang.String);
-    void setDayTimelineZoom(int);
     void setGroupEmptyHours(boolean);
     void setHasChosenCalendars(boolean);
     void setKeepSelectedDate(boolean);
@@ -1464,11 +1457,12 @@
     boolean canInstallPackages();
     io.github.sunsind.sunlith.system.PackageFacts installed();
 }
+-keep,allowoptimization,allowobfuscation class io.github.sunsind.sunlith.system.UpdateRequest {
+}
 -keep,allowoptimization,allowobfuscation class io.github.sunsind.sunlith.system.UpdateResponse {
     <init>(int,java.lang.String,java.lang.String,long,java.io.InputStream,kotlin.jvm.functions.Function0,int,kotlin.jvm.internal.DefaultConstructorMarker);
 }
 -keep,allowoptimization,allowobfuscation class io.github.sunsind.sunlith.system.UpdateTransport {
-    io.github.sunsind.sunlith.system.UpdateResponse open(java.net.URI,boolean);
     io.github.sunsind.sunlith.system.UpdateResponse open(java.net.URI,boolean,io.github.sunsind.sunlith.system.UpdateRequest);
 }
 -keep,allowoptimization,allowobfuscation class io.github.sunsind.sunlith.system.UpdateVersion {
@@ -1626,7 +1620,6 @@
     void changeAgendaRange(java.lang.String);
     void changeCollapseCalendarOnScroll(boolean);
     void changeDayLayout(java.lang.String);
-    void changeDayTimelineZoom(int);
     void changeDrilldownLayout(java.lang.String);
     void changeGroupEmptyHours(boolean);
     void changeKeepSelectedDate(boolean);
@@ -1657,7 +1650,6 @@
     java.util.Map getCourseColorSlots();
     int getDayFocusRequest();
     java.lang.String getDayLayout();
-    int getDayTimelineZoom();
     int getDetailsMetaLoads$app_distribution();
     java.lang.String getDrilldownLayout();
     io.github.sunsind.sunlith.ui.EditorState getEditor();
@@ -1674,7 +1666,6 @@
     io.github.sunsind.sunlith.ui.ImportUi getImportUi();
     boolean getKeepSelectedDate();
     boolean getLauncherIconBusy();
-    java.lang.String getLayoutPreset();
     boolean getLayoutSetupDone();
     java.lang.String getLoadError();
     boolean getLoaded();
@@ -1914,6 +1905,7 @@
 -keep,allowoptimization,allowobfuscation class kotlin.collections.SetsKt___SetsKt {
     java.util.Set minus(java.util.Set,java.lang.Iterable);
     java.util.Set minus(java.util.Set,java.lang.Object);
+    java.util.Set plus(java.util.Set,java.lang.Object);
 }
 -keep,allowoptimization,allowobfuscation class kotlin.comparisons.ComparisonsKt {
 }

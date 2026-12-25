@@ -1,25 +1,16 @@
 package io.github.sunsind.sunlith
 
 import android.Manifest
-import android.appwidget.AppWidgetHost
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
-import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.os.Build
-import android.os.ParcelFileDescriptor
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import io.github.sunsind.sunlith.widget.AgendaWidgetReceiver
 import java.io.File
+import java.util.UUID
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -49,39 +40,11 @@ class WidgetSmokeTest {
     }
 
     private fun showWidget(instrumentation: android.app.Instrumentation, context: android.content.Context, device: UiDevice) {
-        DemoFixtureTest().seedAndLaunch()
-        instrumentation.uiAutomation.executeShellCommand("appwidget grantbind --package ${context.packageName} --user 0")
-            .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { input -> input.readBytes() } }
-        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        lateinit var host: AppWidgetHost
-        lateinit var widgetContainer: FrameLayout
-        var widgetId = 0
-        instrumentation.runOnMainSync {
-            host = AppWidgetHost(context, 20261104)
-            host.startListening()
-            widgetId = host.allocateAppWidgetId()
-        }
+        val account = "Sunlith widget smoke test ${UUID.randomUUID()}"
+        val calendarId = DemoFixtureTest().seedAndLaunch(account)
+        val widgetHost = TestWidgetHost(instrumentation, context, device, 20261104)
         try {
-            val manager = AppWidgetManager.getInstance(context)
-            val component = ComponentName(context, AgendaWidgetReceiver::class.java)
-            assertTrue("The emulator must allow the dedicated instrumentation widget host.", manager.bindAppWidgetIdIfAllowed(widgetId, component))
-            manager.updateAppWidgetOptions(widgetId, Bundle().apply {
-                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 340)
-                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 340)
-                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 440)
-                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 440)
-            })
-            instrumentation.runOnMainSync {
-                val density = context.resources.displayMetrics.density
-                widgetContainer = FrameLayout(activity).apply { setBackgroundColor(Color.rgb(8, 8, 8)) }
-                val view = host.createView(activity, widgetId, manager.getAppWidgetInfo(widgetId))
-                val layout = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (440 * density).toInt(), Gravity.CENTER)
-                layout.setMargins((20 * density).toInt(), 0, (20 * density).toInt(), 0)
-                widgetContainer.addView(view, layout)
-                activity.addContentView(widgetContainer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                AgendaWidgetReceiver.updateAll(context)
-            }
+            widgetHost.start()
             val driving = By.res(context.packageName, "widget_title").text("Driving class")
             assertTrue("The widget must load Driving class through its real collection service.", device.wait(Until.hasObject(driving), 15_000))
             assertTrue("The widget must load the next day's real provider event.", device.wait(Until.hasObject(By.res(context.packageName, "widget_title").text("Dentist appointment")), 10_000))
@@ -93,7 +56,7 @@ class WidgetSmokeTest {
             })
             requireNotNull(device.findObject(driving)).click()
             device.waitForIdle()
-            instrumentation.runOnMainSync { (widgetContainer.parent as? ViewGroup)?.removeView(widgetContainer) }
+            widgetHost.hideOverlay()
             val edit = By.pkg(context.packageName).desc(context.getString(R.string.action_edit))
             val openedDetails = device.wait(Until.hasObject(edit), 10_000)
             if (!openedDetails) {
@@ -113,21 +76,15 @@ class WidgetSmokeTest {
             requireNotNull(device.findObject(By.pkg(context.packageName).desc(context.getString(R.string.action_close)))).click()
             requireNotNull(device.wait(Until.findObject(By.pkg(context.packageName).desc(context.getString(R.string.action_back))), 10_000)).click()
             device.waitForIdle()
-            instrumentation.runOnMainSync {
-                activity.addContentView(widgetContainer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            }
+            widgetHost.showOverlay()
             val add = requireNotNull(device.wait(Until.findObject(By.res(context.packageName, "widget_add").desc(context.getString(R.string.action_new_event))), 10_000)) { "The widget must expose an accessible add button." }
             add.click()
             device.waitForIdle()
-            instrumentation.runOnMainSync { (widgetContainer.parent as? ViewGroup)?.removeView(widgetContainer) }
+            widgetHost.hideOverlay()
             assertTrue("The widget add action must open the event editor.", device.wait(Until.hasObject(By.pkg(context.packageName).text(context.getString(R.string.editor_new))), 10_000))
         } finally {
-            instrumentation.runOnMainSync {
-                host.deleteAppWidgetId(widgetId)
-                host.stopListening()
-            }
-            instrumentation.uiAutomation.executeShellCommand("appwidget revokebind --package ${context.packageName} --user 0")
-                .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { input -> input.readBytes() } }
+            widgetHost.close()
+            context.contentResolver.delete(localCalendarUri(calendarId, account), null, null)
         }
     }
 }

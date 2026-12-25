@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -10,6 +11,8 @@ test('real stdio handshake lists strict tools and serves time without credential
   const client = new Client({ name: 'sunlith-test', version: '1.0.0' });
   try {
     await client.connect(transport);
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    assert.deepEqual(client.getServerVersion(), { name: 'sunlith-calendar', version });
     const result = await client.listTools();
     assert.equal(result.tools.length, 7);
     const create = result.tools.find(tool => tool.name === 'create_event');

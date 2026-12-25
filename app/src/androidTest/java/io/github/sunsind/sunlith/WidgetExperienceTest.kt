@@ -2,6 +2,7 @@ package io.github.sunsind.sunlith
 
 import android.Manifest
 import android.app.Activity
+import android.app.Instrumentation
 import android.app.LocaleManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
@@ -13,7 +14,6 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
@@ -65,13 +65,9 @@ class WidgetExperienceTest {
     private lateinit var device: UiDevice
     private lateinit var settings: SettingsStore
     private lateinit var repository: CalendarRepository
-    private lateinit var host: AppWidgetHost
-    private lateinit var hostView: AppWidgetHostView
-    private lateinit var overlay: FrameLayout
+    private lateinit var widgetHost: TestWidgetHost
     private lateinit var list: ListView
-    private var activity: ComponentActivity? = null
     private var oldLocales: LocaleList? = null
-    private var widgetId = 0
     private var calendarId = 0L
     private val snapshots = mutableMapOf<String, Map<String, *>>()
     private val account = "Sunlith widget test ${UUID.randomUUID()}"
@@ -102,48 +98,17 @@ class WidgetExperienceTest {
         listOf(0 to "First day event", 3 to "Fourth day event", 6 to "Seventh day event", 7 to "Outside week event", 12 to "Expanded window event").forEach { (offset, title) ->
             addAllDay(today.plusDays(offset.toLong()), title)
         }
-        shell("appwidget grantbind --package ${context.packageName} --user 0")
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as ComponentActivity
-        val manager = AppWidgetManager.getInstance(context)
-        instrumentation.runOnMainSync {
-            host = AppWidgetHost(context, 20261105)
-            host.startListening()
-            widgetId = host.allocateAppWidgetId()
-        }
-        assertTrue(manager.bindAppWidgetIdIfAllowed(widgetId, ComponentName(context, AgendaWidgetReceiver::class.java)))
-        manager.updateAppWidgetOptions(widgetId, Bundle().apply {
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 340)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 340)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 440)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 440)
-        })
-        instrumentation.runOnMainSync {
-            val current = requireNotNull(activity)
-            val density = context.resources.displayMetrics.density
-            overlay = FrameLayout(current).apply { setBackgroundColor(Color.rgb(8, 8, 8)) }
-            hostView = host.createView(current, widgetId, manager.getAppWidgetInfo(widgetId))
-            overlay.addView(hostView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (440 * density).toInt(), Gravity.CENTER).apply {
-                setMargins((20 * density).toInt(), 0, (20 * density).toInt(), 0)
-            })
-            current.addContentView(overlay, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            AgendaWidgetReceiver.updateAll(context)
-        }
+        widgetHost = TestWidgetHost(instrumentation, context, device, 20261105)
+        widgetHost.start()
         assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "widget_title").text("First day event")), 15_000))
-        instrumentation.runOnMainSync { list = hostView.findViewById(R.id.widget_events) }
+        instrumentation.runOnMainSync { list = widgetHost.hostView.findViewById(R.id.widget_events) }
         awaitRows(7)
     }
 
     @After
     fun tearDown() {
         if (!::context.isInitialized) return
-        instrumentation.runOnMainSync {
-            if (::host.isInitialized) {
-                if (widgetId != 0) host.deleteAppWidgetId(widgetId)
-                host.stopListening()
-            }
-            activity?.finish()
-        }
-        shell("appwidget revokebind --package ${context.packageName} --user 0")
+        if (::widgetHost.isInitialized) widgetHost.close()
         if (calendarId != 0L) context.contentResolver.delete(localCalendarUri(calendarId, account), null, null)
         snapshots.forEach { (name, values) -> restoreTestPreferences(context.getSharedPreferences(name, Context.MODE_PRIVATE), values) }
         if (Build.VERSION.SDK_INT >= 33) oldLocales?.let { context.getSystemService(LocaleManager::class.java).applicationLocales = it }
@@ -197,7 +162,7 @@ class WidgetExperienceTest {
         assertTrue(headings.first().startsWith(context.getString(R.string.today)))
         assertTrue(headings[1].startsWith(context.getString(R.string.tomorrow)))
         var alpha = -1
-        instrumentation.runOnMainSync { alpha = hostView.findViewById<ImageView>(R.id.widget_background).imageAlpha }
+        instrumentation.runOnMainSync { alpha = widgetHost.hostView.findViewById<ImageView>(R.id.widget_background).imageAlpha }
         assertEquals("The default widget background must be fully opaque.", 255, alpha)
     }
 
@@ -224,14 +189,14 @@ class WidgetExperienceTest {
     @Test
     fun launcherCanReconfigureTheWidgetAndBackCancelsWhileDoneReturnsItsId() {
         val manager = AppWidgetManager.getInstance(context)
-        val info = requireNotNull(manager.getAppWidgetInfo(widgetId))
+        val info = requireNotNull(manager.getAppWidgetInfo(widgetHost.widgetId))
         assertEquals(ComponentName(context, WidgetConfigureActivity::class.java), info.configure)
         if (Build.VERSION.SDK_INT >= 28) {
             assertTrue(info.widgetFeatures and android.appwidget.AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE != 0)
         }
         if (Build.VERSION.SDK_INT >= 31) assertTrue(info.widgetFeatures and android.appwidget.AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0)
         val intent = Intent(context, WidgetConfigureActivity::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetHost.widgetId)
         ActivityScenario.launchActivityForResult<WidgetConfigureActivity>(intent).use { scenario ->
             val showName = By.pkg(context.packageName).text(context.getString(R.string.beta_widget_calendar_name))
             requireNotNull(device.wait(Until.findObject(showName), 10_000)).click()
@@ -241,17 +206,17 @@ class WidgetExperienceTest {
             device.pressBack()
             val result = scenario.result
             assertEquals(Activity.RESULT_CANCELED, result.resultCode)
-            assertEquals(widgetId, requireNotNull(result.resultData).getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID))
+            assertEquals(widgetHost.widgetId, requireNotNull(result.resultData).getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID))
         }
         ActivityScenario.launchActivityForResult<WidgetConfigureActivity>(intent).use { scenario ->
             requireNotNull(device.wait(Until.findObject(By.pkg(context.packageName).text(context.getString(R.string.action_done))), 10_000)).click()
             assertEquals(Activity.RESULT_OK, scenario.result.resultCode)
-            assertEquals(widgetId, requireNotNull(scenario.result.resultData).getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID))
+            assertEquals(widgetHost.widgetId, requireNotNull(scenario.result.resultData).getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID))
         }
         instrumentation.waitForIdleSync()
         instrumentation.runOnMainSync {
             assertTrue("The retained main ViewModel must read native widget changes on resume.",
-                ViewModelProvider(requireNotNull(activity))[SunlithViewModel::class.java].widgetShowCalendarName)
+                ViewModelProvider(widgetHost.activity)[SunlithViewModel::class.java].widgetShowCalendarName)
         }
         assertTrue("Applying widget configuration must refresh its real collection.", device.wait(Until.hasObject(By.res(context.packageName, "widget_meta").text(providerName)), 10_000))
     }
@@ -275,10 +240,10 @@ class WidgetExperienceTest {
         val empty = readRow(1, context.getString(R.string.no_events))
         requireNotNull(device.wait(Until.findObject(By.res(context.packageName, "widget_row").desc(empty.description)), 10_000)).click()
         device.waitForIdle()
-        instrumentation.runOnMainSync { (overlay.parent as? ViewGroup)?.removeView(overlay) }
+        widgetHost.hideOverlay()
         assertTrue(device.wait(Until.hasObject(By.pkg(context.packageName).text(context.getString(R.string.editor_new))), 10_000))
         var date: LocalDate? = null
-        instrumentation.runOnMainSync { date = ViewModelProvider(requireNotNull(activity))[SunlithViewModel::class.java].editor?.startDate }
+        instrumentation.runOnMainSync { date = ViewModelProvider(widgetHost.activity)[SunlithViewModel::class.java].editor?.startDate }
         assertEquals("An empty widget day must retain its date when opening the editor.", today.plusDays(1), date)
     }
 
@@ -340,8 +305,80 @@ class WidgetExperienceTest {
         }
         error("Expected actual widget row $position ($expected) was not rendered.")
     }
+}
 
-    private fun shell(command: String) {
-        instrumentation.uiAutomation.executeShellCommand(command).let { ParcelFileDescriptor.AutoCloseInputStream(it).use { input -> input.readBytes() } }
+internal class TestWidgetHost(
+    private val instrumentation: Instrumentation,
+    private val context: Context,
+    private val device: UiDevice,
+    private val hostId: Int,
+) {
+    lateinit var activity: ComponentActivity
+        private set
+    lateinit var hostView: AppWidgetHostView
+        private set
+    lateinit var overlay: FrameLayout
+        private set
+    var widgetId: Int = 0
+        private set
+    private lateinit var host: AppWidgetHost
+    private var bindGranted = false
+
+    fun start() {
+        device.executeShellCommand("appwidget grantbind --package ${context.packageName} --user 0")
+        bindGranted = true
+        activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        ) as ComponentActivity
+        val manager = AppWidgetManager.getInstance(context)
+        instrumentation.runOnMainSync {
+            host = AppWidgetHost(context, hostId)
+            host.startListening()
+            widgetId = host.allocateAppWidgetId()
+        }
+        assertTrue(
+            "The emulator must allow the dedicated instrumentation widget host.",
+            manager.bindAppWidgetIdIfAllowed(widgetId, ComponentName(context, AgendaWidgetReceiver::class.java)),
+        )
+        manager.updateAppWidgetOptions(widgetId, Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 340)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 340)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 440)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 440)
+        })
+        instrumentation.runOnMainSync {
+            val density = context.resources.displayMetrics.density
+            overlay = FrameLayout(activity).apply { setBackgroundColor(Color.rgb(8, 8, 8)) }
+            hostView = host.createView(activity, widgetId, manager.getAppWidgetInfo(widgetId))
+            overlay.addView(hostView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (440 * density).toInt(), Gravity.CENTER).apply {
+                setMargins((20 * density).toInt(), 0, (20 * density).toInt(), 0)
+            })
+            activity.addContentView(overlay, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            AgendaWidgetReceiver.updateAll(context)
+        }
+    }
+
+    fun showOverlay() {
+        instrumentation.runOnMainSync {
+            activity.addContentView(overlay, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+    }
+
+    fun hideOverlay() {
+        instrumentation.runOnMainSync { (overlay.parent as? ViewGroup)?.removeView(overlay) }
+    }
+
+    fun close() {
+        instrumentation.runOnMainSync {
+            if (::host.isInitialized) {
+                if (widgetId != 0) host.deleteAppWidgetId(widgetId)
+                host.stopListening()
+            }
+            if (::activity.isInitialized) activity.finish()
+        }
+        if (bindGranted) {
+            device.executeShellCommand("appwidget revokebind --package ${context.packageName} --user 0")
+            bindGranted = false
+        }
     }
 }

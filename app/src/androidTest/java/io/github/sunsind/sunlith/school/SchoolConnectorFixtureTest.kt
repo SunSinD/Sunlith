@@ -18,6 +18,8 @@ import io.github.sunsind.sunlith.data.EditBlockReason
 import io.github.sunsind.sunlith.data.EventDraft
 import io.github.sunsind.sunlith.data.SchoolAbsenceCoverage
 import io.github.sunsind.sunlith.data.projectSchoolEvents
+import io.github.sunsind.sunlith.insertLocalCalendar
+import io.github.sunsind.sunlith.localCalendarUri
 import io.github.sunsind.sunlith.requireEmulator
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -63,21 +65,12 @@ class SchoolConnectorFixtureTest {
             override fun getNoBackupFilesDir(): File = directory
         }
         account = "school-fixture-${UUID.randomUUID()}"
-        val values = ContentValues().apply {
-            put(Calendars.ACCOUNT_NAME, account); put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
-            put(Calendars.NAME, account); put(Calendars.CALENDAR_DISPLAY_NAME, "School synthetic fixture")
-            put(Calendars.OWNER_ACCOUNT, account); put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER)
-            put(Calendars.VISIBLE, 1); put(Calendars.SYNC_EVENTS, 1); put(Calendars.CALENDAR_TIME_ZONE, "UTC")
-            put(Calendars.ALLOWED_REMINDERS, "1"); put(Calendars.MAX_REMINDERS, 5)
-        }
-        calendar = ContentUris.parseId(context.contentResolver.insert(calendarUri(), values)!!)
+        calendar = insertLocalCalendar(context, account, "School synthetic fixture", account, timeZone = "UTC", color = null)
     }
     @After fun cleanup() {
-        if (calendar >= 0) context.contentResolver.delete(ContentUris.withAppendedId(calendarUri(), calendar), null, null)
+        if (calendar >= 0) context.contentResolver.delete(localCalendarUri(calendar, account), null, null)
         directory.deleteRecursively()
     }
-    private fun calendarUri() = Calendars.CONTENT_URI.buildUpon().appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
-        .appendQueryParameter(Calendars.ACCOUNT_NAME, account).appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL).build()
     private fun source(id: String = "agenda-1", date: LocalDate = day) = SchoolItem(id, "synthetic-class-key", "Full synthetic class title", "123ABC45", "000123", "2", "01", date,
         date.atTime(8, 0).atZone(zone).toInstant().toEpochMilli(), date.atTime(10, 0).atZone(zone).toInstant().toEpochMilli(), false,
         zone.id, listOf("Synthetic Teacher"), listOf("A100"), emptyList(), false)
@@ -969,26 +962,26 @@ class SchoolConnectorFixtureTest {
         else -> "[]"
     }
 
-    private open class FakeConnection(uri: URI, private val body: String, private val status: Int = 200, private val mime: String = "application/json") : HttpsURLConnection(uri.toURL()) {
-        val output = ByteArrayOutputStream()
-        var disconnected = false
-        override fun getResponseCode() = status
-        override fun getContentType() = mime
-        override fun getContentLengthLong() = body.toByteArray().size.toLong()
-        override fun getInputStream() = ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
-        override fun getOutputStream() = output
-        override fun disconnect() { disconnected = true }
-        override fun usingProxy() = false
-        override fun connect() {}
-        override fun getCipherSuite() = "SYNTHETIC"
-        override fun getLocalCertificates(): Array<Certificate>? = null
-        override fun getServerCertificates(): Array<Certificate> = emptyArray()
-    }
-
     private companion object {
         val COURSES = listOf("243EL1MO" to "Électronique analogique", "243CN2MO" to "Circuits numériques et VHDL", "243CO3MO" to "Communications numériques",
             "243RS4MO" to "Réseaux locaux et Packet Tracer", "201NYAMO" to "Calcul différentiel", "601MOAMO" to "Écriture et littérature", "340EEAMO" to "Éthique et politique")
         val TEACHERS = listOf("Marie-Ève Tremblay-Gagnon", "Jean-François Bélanger", "Geneviève Ouellet-Côté", "Stéphane Bérubé", "Nathalie Lévesque", "François-Xavier Thériault")
         val ROOMS = listOf("C-2.14 Laboratoire d'électronique", "A-1.07", "B-3.22 Salle de classe", "E-0.45 Laboratoire de télécommunications")
     }
+}
+
+internal open class FakeConnection(uri: URI, private val body: String, private val status: Int = 200, private val mime: String = "application/json") : HttpsURLConnection(uri.toURL()) {
+    val output = ByteArrayOutputStream()
+    var disconnected = false
+    override fun getResponseCode() = status
+    override fun getContentType() = mime
+    override fun getContentLengthLong() = body.toByteArray(Charsets.UTF_8).size.toLong()
+    override fun getInputStream() = ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
+    override fun getOutputStream() = output
+    override fun disconnect() { disconnected = true }
+    override fun usingProxy() = false
+    override fun connect() {}
+    override fun getCipherSuite() = "SYNTHETIC"
+    override fun getLocalCertificates(): Array<Certificate>? = null
+    override fun getServerCertificates(): Array<Certificate> = emptyArray()
 }

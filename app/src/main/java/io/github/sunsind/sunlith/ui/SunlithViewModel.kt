@@ -20,6 +20,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.sunsind.sunlith.R
 import io.github.sunsind.sunlith.data.CalendarEvent
 import io.github.sunsind.sunlith.data.TodoItem
+import io.github.sunsind.sunlith.data.UserError
 import io.github.sunsind.sunlith.data.TodoMarker
 import io.github.sunsind.sunlith.system.TodoStore
 import io.github.sunsind.sunlith.data.projectSchoolEvents
@@ -136,7 +137,7 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
     private val context: Context get() = getApplication()
     private val restored = CalendarPosition.from(savedState.get<Bundle>(KEY_POSITION))
     private val repo = CalendarRepository(app)
-    private val transfer = IcsTransfer(app, repo)
+    private val transfer = IcsTransfer(repo)
     private val settings = SettingsStore(app)
     private val todoStore = TodoStore(app)
     private var todoJob: Job? = null
@@ -253,12 +254,10 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
     var timelineNavigationRequest by mutableStateOf(0); private set
     var handledTimelineNavigation by mutableStateOf(0); private set
     var dayLayout by mutableStateOf(settings.dayLayout); private set
-    var dayTimelineZoom by mutableIntStateOf(settings.dayTimelineZoom); private set
     var weekTimelineZoom by mutableIntStateOf(settings.weekTimelineZoom); private set
     var visibleWeekDays by mutableStateOf(settings.visibleWeekDays); private set
     var weekHeaderSelection by mutableStateOf(settings.weekHeaderSelection); private set
     var courseColorSlots by mutableStateOf(settings.courseColorSlots); private set
-    var layoutPreset by mutableStateOf(settings.layoutPreset); private set
 
     var today by mutableStateOf(LocalDate.now()); private set
     var selectedDate by mutableStateOf(restored?.selectedOn(today) ?: today); private set
@@ -382,8 +381,6 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
         if (changed || loadJob?.isActive != true) reload()
         pendingLink?.let { link -> pendingLink = null; link() }
     }
-
-    fun onCalendarPermissionResult() = onResume()
 
     fun finishAiIntro() {
         uiPrefs.edit().putBoolean("ai_intro_done", true).putBoolean("layout_setup_done", layoutSetupDone).apply()
@@ -629,7 +626,7 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
     }
 
     private fun rememberCourseSlots(events: List<CalendarEvent>) {
-        val next = assignCourseSlots(events.mapNotNull { it.school?.courseKey }, courseColorSlots)
+        val next = assignCourseSlots(events.mapNotNull { it.school?.course }, courseColorSlots)
         if (next != courseColorSlots) {
             settings.courseColorSlots = next
             courseColorSlots = next
@@ -811,16 +808,7 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
     }
 
     fun handleLink(eventId: Long, begin: Long, create: Boolean, createDate: LocalDate? = null) {
-        if (!aiIntroDone || !layoutSetupDone || !hasPermission || needsNotificationStep || !loaded) {
-            pendingLink = { handleLink(eventId, begin, create, createDate) }
-            return
-        }
-        if (stack.contains(Screen.Editor) && editorDirty) {
-            message(context.getString(R.string.msg_finish_editing))
-            return
-        }
-        if (stack.contains(Screen.Editor)) { editor = null; editorInitial = null }
-        stack.clear()
+        if (!prepareLink { handleLink(eventId, begin, create, createDate) }) return
         if (create) {
             newEvent(createDate ?: LocalDate.now())
             return
@@ -865,15 +853,7 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
 
     fun handleSchoolLink(date: LocalDate? = null, messages: Boolean = false) {
         require(date == null || date.year in 1900..2100)
-        if (!aiIntroDone || !layoutSetupDone || !hasPermission || needsNotificationStep || !loaded) {
-            pendingLink = { handleSchoolLink(date, messages) }
-            return
-        }
-        if (stack.contains(Screen.Editor) && editorDirty) {
-            message(context.getString(R.string.msg_finish_editing))
-            return
-        }
-        openCalendar()
+        if (!prepareLink { handleSchoolLink(date, messages) }) return
         if (date != null) openDay(date)
         else {
             open(Screen.Settings)
@@ -883,8 +863,25 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
         }
     }
 
+    private val readyForLinks: Boolean
+        get() = aiIntroDone && layoutSetupDone && hasPermission && !needsNotificationStep && loaded
+
+    /** Returns to the calendar for a link, or false when it has to wait ([retry] runs later) or an edit is unsaved. */
+    private fun prepareLink(retry: () -> Unit): Boolean {
+        if (!readyForLinks) {
+            pendingLink = retry
+            return false
+        }
+        if (stack.contains(Screen.Editor) && editorDirty) {
+            message(context.getString(R.string.msg_finish_editing))
+            return false
+        }
+        openCalendar()
+        return true
+    }
+
     fun deliverPendingLink() {
-        if (!aiIntroDone || !layoutSetupDone || !hasPermission || needsNotificationStep || !loaded) return
+        if (!readyForLinks) return
         pendingLink?.let { link -> pendingLink = null; link() }
     }
 
@@ -1134,15 +1131,9 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
         reload()
     }
 
-    private fun markCustomLayout() {
-        settings.layoutPreset = "custom"
-        layoutPreset = "custom"
-    }
-
     fun changeMonthLayout(value: String) {
         settings.monthLayout = value
         monthLayout = settings.monthLayout
-        markCustomLayout()
         targetWindow = initialWindow()
         ensureLoaded()
     }
@@ -1152,7 +1143,6 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
         weekLayout = settings.weekLayout
         if (continuousTimeline()) { timelineViewportStart = selectedDate; timelineViewportEnd = selectedDate }
         targetWindow = initialWindow()
-        markCustomLayout()
         ensureLoaded()
     }
 
@@ -1161,14 +1151,8 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
         settings.dayLayout = value
         dayLayout = settings.dayLayout
         if (viewMode == ViewMode.Day) dayFocusRequest++
-        markCustomLayout()
         targetWindow = initialWindow()
         ensureLoaded()
-    }
-
-    fun changeDayTimelineZoom(value: Int) {
-        settings.dayTimelineZoom = value
-        dayTimelineZoom = settings.dayTimelineZoom
     }
 
     fun changeWeekTimelineZoom(value: Int) {
@@ -1180,7 +1164,6 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
     fun changeVisibleWeekDays(value: Int) {
         settings.visibleWeekDays = value
         visibleWeekDays = settings.visibleWeekDays
-        markCustomLayout()
         ensureLoaded()
     }
 
@@ -1219,24 +1202,20 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
 
     /** A stock preset sets the three views and the continuous Week's default column count. */
     fun applyLayoutPreset(value: String) {
-        require(value in setOf("sunlith", "schedule", "planner"))
-        val (monthChoice, weekChoice, dayChoice) = when (value) {
-            "schedule" -> Triple("split", "list", "schedule")
-            "planner" -> Triple("full", SettingsStore.DEFAULT_WEEK_LAYOUT, "cards")
-            else -> Triple("split", SettingsStore.DEFAULT_WEEK_LAYOUT, "cards")
-        }
+        require(value in setOf("sunlith", "planner"))
+        val monthChoice = if (value == "planner") "full" else "split"
+        val weekChoice = SettingsStore.DEFAULT_WEEK_LAYOUT
+        val dayChoice = "cards"
         val days = SettingsStore.DEFAULT_VISIBLE_DAYS
         Snapshot.withMutableSnapshot {
             settings.monthLayout = monthChoice
             settings.weekLayout = weekChoice
             settings.dayLayout = dayChoice
             settings.visibleWeekDays = days
-            settings.layoutPreset = value
             monthLayout = monthChoice
             weekLayout = weekChoice
             dayLayout = dayChoice
             visibleWeekDays = days
-            layoutPreset = value
             if (continuousTimeline()) { timelineViewportStart = selectedDate; timelineViewportEnd = selectedDate }
             targetWindow = initialWindow()
         }
@@ -1396,7 +1375,9 @@ class SunlithViewModel(app: Application, private val savedState: SavedStateHandl
     private fun Throwable.userMessage(fallback: Int = R.string.error_generic): String = when (this) {
         is SecurityException -> context.getString(R.string.error_permission)
         is FileNotFoundException -> context.getString(R.string.error_read_file)
-        else -> message?.takeIf { it.isNotBlank() && it.length < 300 } ?: context.getString(fallback)
+        is UserError -> localizedMessage(context)
+        else -> message?.takeIf { it.isNotBlank() && it.length < 300 &&
+            (context.resources.configuration.locales[0] ?: java.util.Locale.getDefault()).language != "fr" } ?: context.getString(fallback)
     }
 
     companion object {

@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="school_messages_title">College messages</string>
-    <string name="school_messages_open">College messages</string>
     <string name="school_messages_open_sub">Messages from the Col.NET administration</string>
     <string name="school_admin_open_notice">Open notice</string>
-    <string name="school_messages_refresh">Refresh</string>
     <string name="school_messages_updated">Updated %1$s</string>
     <string name="school_messages_never">Not loaded yet</string>
     <string name="school_messages_not_connected">Connect School schedule first.</string>
@@ -42,7 +40,6 @@
     <string name="school_admin_source">Source: %1$s</string>
     <string name="school_admin_category">Category: %1$s</string>
     <string name="school_admin_posted">Posted %1$s</string>
-    <string name="school_messages_close">Close</string>
     <string name="school_messages_storage">Couldn\'t save administration messages on this phone.</string>
     <string name="school_alert_administration">Administration messages</string>
     <plurals name="school_admin_new_messages">

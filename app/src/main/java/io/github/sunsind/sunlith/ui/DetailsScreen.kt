@@ -184,7 +184,7 @@ fun DetailsScreen(vm: SunlithViewModel, opened: CalendarEvent) {
                 }
             }
             val rule = if (live) event.rrule else draft?.rrule ?: event.rrule
-            if (!rule.isNullOrBlank()) DetailRow(Icons.Outlined.Repeat) { PrimaryText(f.repeat(rule)) }
+            if (!rule.isNullOrBlank()) DetailRow(Icons.Outlined.Repeat) { PrimaryText(f.repeat(rule, event.allDay)) }
             DetailRow(Icons.Outlined.Event) {
                 PrimaryText(calendar?.name ?: event.calendarName.ifBlank { stringResource(R.string.unknown_calendar) })
                 calendar?.account?.takeIf { it.isNotBlank() && it != calendar.name }?.let { SecondaryText(it) }

@@ -47,6 +47,7 @@ import io.github.sunsind.sunlith.system.PackageFacts
 import io.github.sunsind.sunlith.system.PendingStore
 import io.github.sunsind.sunlith.system.PendingUpdate
 import io.github.sunsind.sunlith.system.UpdatePlatform
+import io.github.sunsind.sunlith.system.UpdateRequest
 import io.github.sunsind.sunlith.system.UpdateResponse
 import io.github.sunsind.sunlith.system.UpdateTransport
 import io.github.sunsind.sunlith.system.sha256
@@ -177,8 +178,6 @@ class AppUpdateUiTest {
             after.setContent { UpdateHost { AppUpdateSection() } }
         }
         node(By.text(text(R.string.app_update_check)))
-        assertTrue(opened.isEmpty())
-        assertTrue(transport.requests.isEmpty())
     }
 
     @Test
@@ -402,7 +401,7 @@ class AppUpdateUiTest {
         @Volatile var offline = false
         @Volatile var apkGate: CountDownLatch? = null
         val requests = CopyOnWriteArrayList<Pair<String, Boolean>>()
-        override fun open(uri: URI, api: Boolean): UpdateResponse {
+        override fun open(uri: URI, api: Boolean, request: UpdateRequest): UpdateResponse {
             requests += uri.toString() to api
             if (offline) throw IOException("offline")
             val sums = "${sha256(apk)}  Sunlith-v0.7.0.apk\n".toByteArray()

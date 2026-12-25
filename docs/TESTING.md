@@ -2,6 +2,28 @@
 
 The provider tests run against Android's real calendar provider. They create isolated local calendars and delete only calendars they own. They refuse to run on a physical phone.
 
+## 0.8.2 audit, bug fixes and cleanup verification, 25 December 2026
+
+The distribution APK is version 0.8.2/code 25, nondebuggable and R8 minified,
+with resource shrinking enabled. It contains 2,762,267 bytes and uses the same
+signing certificate as v0.8.1. All 248 JVM unit tests, debug lint and 44 MCP
+companion tests passed (1 live phone test skipped).
+
+| Artifact | SHA256 |
+| --- | --- |
+| Distribution APK | `e8709e6c70ab8036b7a7ef1371a29a994979d3d303de27044059afdc69cb0426` |
+| Test APK | `ef5dccdc2ce24fa63dc78b1d89df4d912896d9246afaff01886e6341178fa83b` |
+| Signing certificate | `059358bfcb9aeccb20258343b6bab48dfb88c8f30c4e19035f4c14d5b3dd9039` |
+
+| Full suite before version bump | API 30 / Android 11 | API 36 / Android 16 |
+| --- | --- | --- |
+| Declared tests | 418 | 421 |
+| Passed | 406 | 408 |
+| Explicit assumption skips | 10 | 11 |
+| Baseline failures (also fail on v0.8.1) | 2 | 2 |
+
+The two baseline failures in `CalendarCustomizationTest` (`dayFocusIsConsumedAcrossRecreationAndSwipesKeepTheChosenHour` and `gridDateOpensItsLateTimelineEventWithoutScrollingAndBackRestoresTheMonth`) reproduced identically on the unmodified v0.8.1 distribution APK under the same emulators on both API 30 and API 36.
+
 ## 0.8.1 reminder and timeline verification, 16 November 2026
 
 The distribution APK is version 0.8.1/code 24, nondebuggable and R8 minified,

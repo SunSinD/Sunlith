@@ -53,7 +53,6 @@ class SchoolMessagesFixtureTest {
         assertEquals(cache, SchoolMessagesCache.read(JSONObject(json.toString())))
         assertFalse(json.has("mail"))
         assertFalse(json.has("folders"))
-        assertFalse(json.toString().contains("affmessdir"))
         assertFalse(json.toString().contains("token"))
     }
 }

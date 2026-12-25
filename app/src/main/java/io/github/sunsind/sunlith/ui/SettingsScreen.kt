@@ -64,7 +64,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -197,13 +197,6 @@ fun SettingsScreen(vm: SunlithViewModel, initialPage: String = "root") {
                         }
                         ToggleRow(stringResource(R.string.settings_week_header_selection), stringResource(R.string.settings_week_header_selection_short), vm.weekHeaderSelection, vm::changeWeekHeaderSelection)
                         if (vm.weekLayout != "list") TimelineZoomRow(stringResource(R.string.settings_week_zoom), vm.weekTimelineZoom, vm::changeWeekTimelineZoom)
-                        DropdownRow(
-                            stringResource(R.string.view_day), vm.dayLayout,
-                            listOf("cards" to stringResource(R.string.settings_week_list),
-                                "timeline" to stringResource(R.string.settings_day_all_hours),
-                                "schedule" to stringResource(R.string.custom_schedule)),
-                            vm::changeDayLayout,
-                        )
                         // The title already says Week, so the toggle needs no second line.
                         ToggleRow(stringResource(R.string.settings_group_empty_hours), null, vm.groupEmptyHours, vm::changeGroupEmptyHours)
                         ToggleRow(stringResource(R.string.beta_collapse_calendar), null, vm.collapseCalendarOnScroll, vm::changeCollapseCalendarOnScroll)
@@ -362,7 +355,6 @@ fun SettingsScreen(vm: SunlithViewModel, initialPage: String = "root") {
 @Composable
 private fun LauncherIconSection(vm: SunlithViewModel) {
     val p = LocalPalette.current
-    val context = LocalContext.current
     val selected = vm.launcherIcon
     var pendingStyle by rememberSaveable { mutableStateOf<String?>(null) }
     val busy = vm.launcherIconBusy
@@ -423,23 +415,23 @@ private fun LauncherIconPreview(icon: Int, size: Dp) {
 }
 
 @Composable
-private fun SettingsNote(text: String) {
+internal fun SettingsNote(text: String) {
     Text(text, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = LocalPalette.current.muted, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
-private fun ClickRow(title: String, subtitle: String?, onClick: (() -> Unit)?) {
+internal fun ClickRow(title: String, subtitle: String?, enabled: Boolean = true, color: Color? = null, onClick: () -> Unit) {
     val p = LocalPalette.current
-    val base = Modifier.fillMaxWidth().heightIn(min = 56.dp)
     Row(
-        (if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = p.ink)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) color ?: p.ink else p.faint)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = p.muted) }
         }
-        if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 12.dp).size(20.dp), tint = p.muted)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 12.dp).size(20.dp), tint = p.muted)
     }
 }
 
@@ -503,7 +495,7 @@ private fun sliderColors() = LocalPalette.current.let { p ->
 }
 
 @Composable
-private fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     val p = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 8.dp),

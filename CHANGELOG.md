@@ -1,5 +1,13 @@
 # Changes
 
+## 0.8.2
+
+Calendar exports handle Android recurrence exception date lists cleanly and skip malformed entries without aborting the rest of the export. Repeating event end dates show in your local date, event duration parsing handles combined and seconds only forms, and deleted calendars are removed from computer connection selections.
+
+School administration notices recognize shared dates across multiple days and follow your app language. Opening Messages during the first refresh shows the connected state right away, background calendar refresh reschedules reliably, and snoozing a reminder for a deleted or moved event clears the old notification.
+
+Actionable calendar, import, export and editor errors now appear in French when the app is set to French, and the editor checks the exact description that will be saved. The Day view setting now appears only under General instead of repeating in Appearance. The computer companion reports its current version from package.json.
+
 ## 0.8.1
 
 Event reminders show how long until the event starts, along with its date and time. All day events use their calendar date, and reminders for events already underway say so.

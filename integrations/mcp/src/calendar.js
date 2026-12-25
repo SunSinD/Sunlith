@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { loadClient } from './auth.js';
 import { validateTiming } from './validation.js';
 
-export const defaultCalendar = 'primary';
 const API = 'https://www.googleapis.com/calendar/v3';
 function query(params) {
   const result = new URLSearchParams();

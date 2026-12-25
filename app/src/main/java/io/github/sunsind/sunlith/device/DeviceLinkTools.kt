@@ -248,10 +248,8 @@ internal class DeviceLinkTools(context: Context, private val repository: Calenda
             } catch (_: OperationApplicationException) {
                 throw DeviceLinkError.revisionMismatch()
             } catch (_: IllegalArgumentException) {
-                throw rejected()
-            } catch (_: IllegalStateException) {
                 if (repository.storedEvent(eventId) == null) throw DeviceLinkError.notFound()
-                throw DeviceLinkError.internal()
+                throw rejected()
             }
             val changed = changedFields(stored, draft)
             if (changed.isNotEmpty()) {
@@ -295,7 +293,7 @@ internal class DeviceLinkTools(context: Context, private val repository: Calenda
         if (!calendar.writable) throw DeviceLinkError.calendarNotAllowed("This calendar is read-only on the phone.")
         val report = synchronized(WRITES) {
             val result = try {
-                IcsTransfer(app, repository).import(ByteArrayInputStream(bytes), calendarId)
+                IcsTransfer(repository).import(ByteArrayInputStream(bytes), calendarId)
             } catch (_: IllegalArgumentException) {
                 throw DeviceLinkError.badRequest("The calendar file could not be read. Use a complete .ics file with at most 2000 events.")
             } finally {
@@ -369,9 +367,7 @@ internal class DeviceLinkTools(context: Context, private val repository: Calenda
     }
 
     /** Called after the provider write succeeded, inside WRITES so the list keeps provider order. A history failure never fails the request. */
-    private fun remember(change: DeviceLinkChange) {
-        try { DeviceLinkHistory.record(app, change) } catch (_: Exception) { }
-    }
+    private fun remember(change: DeviceLinkChange) = DeviceLinkHistory.record(app, change)
 
     private fun changedFields(before: EventDraft, after: EventDraft): List<DeviceLinkChangeField> = buildList {
         if (before.title.trim() != after.title.trim()) add(DeviceLinkChangeField.TITLE)

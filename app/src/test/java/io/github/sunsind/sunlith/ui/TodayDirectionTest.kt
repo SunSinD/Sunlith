@@ -150,9 +150,4 @@ class TodayDirectionTest {
         assertNull(todayDirection(today, today.minusWeeks(2), today.plusWeeks(2)))
         assertNull(todayDirection(today, today, today))
     }
-
-    @Test
-    fun aSparseEventsViewportBracketingTodayNeedsNoArrowEvenWithoutATodayEvent() {
-        assertNull(todayDirection(today, today.minusWeeks(3), today.plusWeeks(3)))
-    }
 }

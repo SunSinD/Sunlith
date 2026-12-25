@@ -43,11 +43,8 @@ interface SchoolScheduleController {
     val state: StateFlow<SchoolScheduleState>
     suspend fun connect(portalAddress: String, username: String, password: String, timeZone: String, calendarId: Long? = null)
     suspend fun refresh()
-    suspend fun setNotifications(preferences: SchoolNotificationPreferences)
-    suspend fun setNotificationsEnabled(enabled: Boolean) = setNotifications(state.value.notifications.copy(enabled = enabled))
-    suspend fun setCategory(alert: SchoolAlert, enabled: Boolean) = setNotifications(state.value.notifications.let {
-        it.copy(categories = if (enabled) it.categories + alert else it.categories - alert)
-    })
+    suspend fun setNotificationsEnabled(enabled: Boolean)
+    suspend fun setCategory(alert: SchoolAlert, enabled: Boolean)
     suspend fun applyPendingChanges()
     suspend fun discardPendingChanges()
     suspend fun disconnect(removeSchoolEvents: Boolean)

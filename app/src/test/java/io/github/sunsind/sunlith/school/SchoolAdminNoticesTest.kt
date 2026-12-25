@@ -63,16 +63,15 @@ class SchoolAdminNoticesTest {
     """.trimIndent()
 
     @Test fun htmlDropsScriptsKeepsOnlySafeLinksAndDecodesEntities() {
-        val rich = SchoolHtml.rich("""<p>Bonjour&nbsp;<b>Sunny</b> &eacute;t&eacute; &#8211; &rsquo;</p><script>alert(1)</script><img src="https://tracker.invalid/p.gif">
-            <p><a href="javascript:alert(1)">bad</a> <a href="https://www.example.invalid/x">good</a> <a href="//cdn.invalid/x">rel</a></p>""")
-        assertTrue(rich.text.startsWith("Bonjour Sunny été – ’") || rich.text.startsWith("Bonjour Sunny été – ’"))
-        assertFalse(rich.text.contains("alert"))
-        assertFalse(rich.text.contains("tracker"))
-        val links = rich.spans.filter { it.kind == SchoolSpanKind.LINK }
-        assertEquals(listOf("https://www.example.invalid/x"), links.map { it.url })
-        assertEquals("good", rich.text.substring(links.single().start, links.single().end))
-        assertTrue(rich.spans.any { it.kind == SchoolSpanKind.BOLD && rich.text.substring(it.start, it.end) == "Sunny" })
-        assertTrue(rich.text.contains("\n\n"))
+        val text = SchoolHtml.text(SchoolHtml.tokens("""<p>Bonjour&nbsp;<b>Sunny</b> &eacute;t&eacute; &#8211; &rsquo;</p><script>alert(1)</script><img src="https://tracker.invalid/p.gif">
+            <p><a href="javascript:alert(1)">bad</a> <a href="https://www.example.invalid/x">good</a> <a href="//cdn.invalid/x">rel</a></p>"""))
+        assertTrue(text.startsWith("Bonjour Sunny été – ’") || text.startsWith("Bonjour Sunny été – ’"))
+        assertFalse(text.contains("alert"))
+        assertFalse(text.contains("tracker"))
+        assertTrue(text.endsWith("bad good rel"))
+        assertEquals("https://www.example.invalid/x", SchoolHtml.safeLink("https://www.example.invalid/x"))
+        listOf("javascript:alert(1)", "//cdn.invalid/x").forEach { assertNull(it, SchoolHtml.safeLink(it)) }
+        assertTrue(text.contains("\n\n"))
     }
 
     @Test fun listIsRecognizedFromItsExactHeaderAndOnlySameFolderDetailLinksAreKept() {
@@ -104,6 +103,12 @@ class SchoolAdminNoticesTest {
         assertTrue(SchoolAdminParser.list(SchoolHtml.tables(SchoolHtml.tokens(listHtml())), page, colnet)!!.isEmpty())
     }
 
+    @Test fun unclosedAndEmptyAnchorsKeepTheirOrderAndAttributes() {
+        val html = "<table><tr><td><a href=one>1<a onclick=two>2</a></a><a href=three></td><td>x</td><td><a href=four>"
+        val row = SchoolHtml.tables(SchoolHtml.tokens(html)).single().rows.single()
+        assertEquals(listOf(listOf(HtmlLink("one", ""), HtmlLink("", "two"), HtmlLink("three", "")), emptyList(), listOf(HtmlLink("four", ""))), row.map { it.links })
+    }
+
     @Test fun unknownOrAmbiguousLayoutsFailClosed() {
         val other = "<table><tr><td>Date</td><td>Sujet</td><td>Auteur</td></tr><tr><td>2026/11/13</td><td>x</td><td>y</td></tr></table>"
         assertNull(SchoolAdminParser.list(SchoolHtml.tables(SchoolHtml.tokens(other)), page, colnet))
@@ -112,6 +117,12 @@ class SchoolAdminNoticesTest {
         assertNull(SchoolAdminParser.validate("../login.asp", colnet.resolve("x/affmessdir.asp"), colnet))
         assertNull(SchoolAdminParser.validate("https://user@portal.example.invalid/colnet/affmessdir.asp", page, colnet))
         assertNull(SchoolAdminParser.sameFolder("https://portal.example.invalid/other/page.asp", page, colnet))
+        val detail = URI("https://portal.example.invalid/colnet/AffMessDir.asp?NoMess=1")
+        listOf("AffMessDir.asp?NoMess=1", " AffMessDir.asp?NoMess=1#top ", "x/../AffMessDir.asp?NoMess=1", "https://PORTAL.example.invalid/colnet/AffMessDir.asp?NoMess=1")
+            .forEach { assertTrue(it, SchoolAdminParser.validate(it, page, colnet).toString().equals(detail.toString(), true)) }
+        listOf("", "accueil.asp", "HTTPS://portal.example.invalid/colnet/affmessdir.asp", "affmessdir.asp/x", "../affmessdir.asp", "http://portal.example.invalid/colnet/affmessdir.asp",
+            "https://portal.example.invalid:8443/colnet/affmessdir.asp", "//evil.invalid/colnet/affmessdir.asp", "x\\affmessdir.asp", "aff\nmessdir.asp",
+            "javascript:affmessdir.asp", "affmessdir.asp?" + "a".repeat(2000)).forEach { assertNull(it, SchoolAdminParser.validate(it, page, colnet)) }
     }
 
     @Test fun detailIsReadFromLabelValueRowsAndMustMatchItsListRow() {
@@ -196,6 +207,25 @@ class SchoolAdminNoticesTest {
         assertEquals(listOf(LocalDate.of(2026, 12, 1)), SchoolNoticeInterpreter.dates("le 1er decembre", LocalDate.of(2026, 11, 13)))
     }
 
+    @Test fun everyDaySharingAMonthIsReadSoMultiDayNoticesStayAmbiguous() {
+        val reference = LocalDate.of(2026, 11, 12)
+        fun november(vararg days: Int) = days.map { LocalDate.of(2026, 11, it) }
+        mapOf(
+            "les 13 et 14 novembre" to november(13, 14), "du 13 au 15 novembre" to november(13, 15), "les 13, 14 et 15 novembre 2026" to november(13, 14, 15),
+            "du vendredi 13 au dimanche 15 novembre" to november(13, 15), "le 13 et le 14 novembre" to november(13, 14), "13-14 novembre" to november(13, 14),
+            "jeudi 12, vendredi 13 novembre" to november(12, 13), "le 12, le 13 novembre" to november(12, 13),
+            "le 13 novembre et le 14 novembre" to november(13, 14), "des 7 h 15, 13 novembre" to november(13), "des 7:15, le 13 novembre" to november(13),
+            "programme 243, le 13 novembre" to november(13), "local 12, le 13 novembre" to november(13), "a2026 - 13 novembre" to november(13),
+            "mise a jour 2 - 13 novembre : levee des cours" to november(13), "avis 2, 13 novembre" to november(13), "local 12, 13 novembre" to november(13),
+        ).forEach { (text, days) -> assertEquals(text, days, SchoolNoticeInterpreter.dates(text, reference)) }
+        listOf("les 13 et 14 novembre", "du 13 au 15 novembre").forEach { days ->
+            val everywhere = confirmed.copy(subject = "Levée des cours $days", body = "Les cours sont levés $days.")
+            assertTrue(days, SchoolNoticeInterpreter.interpret(listOf(everywhere)).isEmpty())
+            assertTrue(days, SchoolNoticeInterpreter.interpret(listOf(everywhere.copy(subject = "Avis du Collège"))).isEmpty())
+            assertFalse(days, SchoolNoticeInterpreter.interpret(listOf(everywhere.copy(subject = "Levée des cours le 13 novembre"))).single().classesMarked)
+        }
+    }
+
     @Test fun negatedOrWithdrawnCancellationsAreCorrectionsEvenWithAnUnchangedSubject() {
         val bodies = listOf(
             "Il n'y aura pas de levée des cours le 13 novembre.",
@@ -230,8 +260,7 @@ class SchoolAdminNoticesTest {
         }
     }
 
-    @Test fun emptyRecognizedListAndUnrelatedDatedBoycottAreNotUnreadableOrClassClosures() {
-        assertEquals(emptyList<SchoolAdminRow>(), SchoolAdminParser.list(SchoolHtml.tables(SchoolHtml.tokens(listHtml())), page, colnet))
+    @Test fun unrelatedDatedBoycottIsNotAClassClosure() {
         val unrelated = confirmed.copy(subject = "Boycott commercial le 13 novembre", body = "Le commerce sera fermé.")
         assertTrue(SchoolNoticeInterpreter.interpret(listOf(unrelated)).isEmpty())
     }

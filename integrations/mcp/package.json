@@ -1,6 +1,6 @@
 {
   "name": "@sunlith/calendar-mcp",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "description": "Local MCP companion for Sunlith phone calendars.",
   "type": "module",

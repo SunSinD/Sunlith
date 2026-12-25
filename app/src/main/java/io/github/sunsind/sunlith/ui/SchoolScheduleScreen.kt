@@ -37,7 +37,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Visibility
@@ -56,7 +55,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -261,9 +259,9 @@ private fun SignInForm(
     }
 
     SectionTitle(stringResource(R.string.school_provider_colnet))
-    if (!changing) SchoolNote(stringResource(R.string.school_intro))
+    if (!changing) SettingsNote(stringResource(R.string.school_intro))
     if (changing) SchoolValueRow(stringResource(R.string.school_institution), stringResource(if (school == "montmorency") R.string.school_montmorency else R.string.school_other_colnet))
-    else SchoolClickRow(
+    else ClickRow(
         stringResource(R.string.school_institution),
         stringResource(when (school) { "montmorency" -> R.string.school_montmorency; "custom" -> R.string.school_other_colnet; else -> R.string.school_choose_institution }),
         enabled = !busy,
@@ -346,7 +344,7 @@ private fun SignInForm(
                 }
             }
         }
-        destination != null -> SchoolNote(stringResource(R.string.school_destination_single, destination.name))
+        destination != null -> SettingsNote(stringResource(R.string.school_destination_single, destination.name))
         changing && state.calendarsLoaded -> SchoolNotice(stringResource(R.string.school_error_calendar_permission), danger = true)
         state.calendarsLoaded -> SchoolNotice(stringResource(R.string.school_no_calendar), action = stringResource(R.string.action_choose_calendars), onAction = onChooseCalendars)
     }
@@ -354,10 +352,10 @@ private fun SignInForm(
     ExpandRow(stringResource(R.string.school_more_options), more) { more = !more }
     if (more) {
         if (changing) SchoolValueRow(stringResource(R.string.school_time_zone), zoneLabel(zone))
-        else SchoolClickRow(
+        else ClickRow(
             stringResource(R.string.school_time_zone), zoneLabel(zone), enabled = !busy,
         ) { pickZone = true }
-        SchoolNote(stringResource(R.string.school_time_zone_sub))
+        SettingsNote(stringResource(R.string.school_time_zone_sub))
     }
 
     Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -419,7 +417,7 @@ private fun ConnectedContent(
 
     state.pendingChanges?.let { PendingCard(it, state.busy, onApply, onDiscard) }
     StatusCard(state, onSync, onChangeConnection)
-    onOpenMessages?.let { SchoolClickRow(stringResource(R.string.school_messages_open), stringResource(R.string.school_messages_open_sub), onClick = it) }
+    onOpenMessages?.let { ClickRow(stringResource(R.string.school_messages_title), stringResource(R.string.school_messages_open_sub), onClick = it) }
 
     NotificationsSection(state, onNotificationsEnabled, onCategory)
 
@@ -428,8 +426,8 @@ private fun ConnectedContent(
         SchoolValueRow(stringResource(R.string.school_time_zone), zoneLabel(state.timeZone))
         if (isMontmorencyPortal(state.portalAddress)) SchoolValueRow(stringResource(R.string.school_institution), stringResource(R.string.school_montmorency))
         else if (state.portalAddress.isNotBlank()) SchoolValueRow(stringResource(R.string.school_portal_short), state.portalAddress)
-        SchoolClickRow(stringResource(R.string.school_change_connection), null, enabled = !state.busy, onClick = onChangeConnection)
-        SchoolClickRow(stringResource(R.string.school_disconnect), null, enabled = !state.busy, color = p.danger) { confirmDisconnect = true }
+        ClickRow(stringResource(R.string.school_sign_in_again), null, enabled = !state.busy, onClick = onChangeConnection)
+        ClickRow(stringResource(R.string.school_disconnect), null, enabled = !state.busy, color = p.danger) { confirmDisconnect = true }
     }
 
     if (confirmDisconnect) {
@@ -543,7 +541,7 @@ private fun PendingCard(
             ) { Text(stringResource(R.string.school_apply)) }
         }
         val discard: @Composable (Modifier) -> Unit = { m ->
-            TextButton(onClick = onDiscard, enabled = !busy, modifier = m.heightIn(min = 48.dp)) { Text(stringResource(R.string.school_not_now)) }
+            TextButton(onClick = onDiscard, enabled = !busy, modifier = m.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_not_now)) }
         }
         if (stacked) {
             apply(Modifier.fillMaxWidth())
@@ -590,11 +588,10 @@ private fun NotificationsSection(
     val on = prefs.enabled && allowed
 
     SectionTitle(stringResource(R.string.school_notifications_section))
-    SchoolToggleRow(
+    ToggleRow(
         title = stringResource(R.string.school_notifications),
         subtitle = stringResource(R.string.school_notifications_sub),
         checked = on,
-        enabled = true,
     ) { enable ->
         if (!enable) {
             onEnabled(false)
@@ -764,11 +761,6 @@ private fun CardTextButton(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SchoolNote(text: String) {
-    Text(text, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = LocalPalette.current.muted, style = MaterialTheme.typography.bodyMedium)
-}
-
-@Composable
 private fun SchoolNotice(text: String, danger: Boolean = false, action: String? = null, onAction: () -> Unit = {}) {
     val p = LocalPalette.current
     Column(
@@ -796,22 +788,6 @@ private fun ExpandRow(title: String, expanded: Boolean, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun SchoolClickRow(title: String, subtitle: String?, enabled: Boolean = true, color: Color? = null, onClick: () -> Unit) {
-    val p = LocalPalette.current
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = if (enabled) color ?: p.ink else p.faint, style = MaterialTheme.typography.bodyLarge)
-            subtitle?.let { Text(it, color = p.muted, style = MaterialTheme.typography.bodyMedium) }
-        }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 12.dp).size(20.dp), tint = p.muted)
-    }
-}
-
-@Composable
 private fun SchoolValueRow(title: String, value: String) {
     val p = LocalPalette.current
     Column(
@@ -819,23 +795,6 @@ private fun SchoolValueRow(title: String, value: String) {
     ) {
         Text(title, color = p.ink, style = MaterialTheme.typography.bodyLarge)
         Text(value, color = p.muted, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun SchoolToggleRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    val p = LocalPalette.current
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = p.ink, style = MaterialTheme.typography.bodyLarge)
-            subtitle?.let { Text(it, color = p.muted, style = MaterialTheme.typography.bodyMedium) }
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled, colors = switchColors())
     }
 }
 

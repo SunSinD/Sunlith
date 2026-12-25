@@ -1,7 +1,8 @@
 package io.github.sunsind.sunlith.data
 
-import android.content.Context
+import io.github.sunsind.sunlith.R
 import biweekly.Biweekly
+import biweekly.ICalDataType
 import biweekly.ICalendar
 import biweekly.component.VAlarm
 import biweekly.component.VEvent
@@ -40,7 +41,7 @@ data class ImportReport(
     val messages: List<String> = emptyList(),
 )
 
-class IcsTransfer(context: Context, private val repository: CalendarRepository) {
+class IcsTransfer(private val repository: CalendarRepository) {
     var exportWarnings: List<String> = emptyList()
         private set
 
@@ -93,14 +94,16 @@ class IcsTransfer(context: Context, private val repository: CalendarRepository) 
         exportWarnings = emptyList()
         require(calendarIds.isNotEmpty()) { "Choose at least one calendar to export." }
         val accessible = repository.calendars().mapTo(mutableSetOf()) { it.id }
-        require(calendarIds.all { it in accessible }) { "One of the selected calendars is no longer available." }
+        require(calendarIds.all { it in accessible }) { throw UserError(R.string.error_selected_calendar_gone, "One of the selected calendars is no longer available.") }
         val records = repository.storedEvents(calendarIds)
-        require(records.size <= IcsCodec.MAX_EVENTS) { "Export at most ${IcsCodec.MAX_EVENTS} events at a time." }
+        require(records.size <= IcsCodec.MAX_EVENTS) { throw UserError(R.string.error_export_count, "Export at most %d events at a time.", IcsCodec.MAX_EVENTS) }
         val byId = records.associateBy { it.draft.id }
         val bySyncId = records.filter { it.syncId != null }.associateBy { it.syncId }
         fun groupUid(record: StoredEvent): String = record.originalId?.let { byId[it]?.uid }
             ?: record.originalSyncId?.let { bySyncId[it]?.uid } ?: record.uid
-        val invalidGroups = records.filter { it.invalidReason != null }.mapTo(mutableSetOf(), ::groupUid)
+        fun hasParent(record: StoredEvent): Boolean = record.originalInstanceTime == null ||
+            record.originalId?.let(byId::get) != null || record.originalSyncId?.let(bySyncId::get) != null
+        val invalidGroups = records.filter { it.invalidReason != null || !hasParent(it) || !IcsCodec.exportable(it) }.mapTo(mutableSetOf(), ::groupUid)
         val valid = records.filter { groupUid(it) !in invalidGroups }
         val skipped = records.filter { groupUid(it) in invalidGroups }
         if (skipped.isNotEmpty()) exportWarnings = listOf("${skipped.size} events were skipped because their provider data or recurring series could not be exported safely.") +
@@ -126,20 +129,24 @@ internal object IcsCodec {
         while (true) {
             val read = input.read(buffer)
             if (read < 0) break
-            require(bytes.size() + read <= MAX_BYTES) { "This calendar file is too large. The limit is 5 MB." }
+            require(bytes.size() + read <= MAX_BYTES) { throw UserError(R.string.error_ics_size, "This calendar file is too large. The limit is %d MB.", MAX_BYTES / (1024 * 1024)) }
             bytes.write(buffer, 0, read)
         }
-        val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
-            .removePrefix("\uFEFF")
-        require(Regex("(?im)^BEGIN:VCALENDAR\\s*$").containsMatchIn(text)) { "Choose a valid .ics calendar file." }
-        require(Regex("(?im)^END:VCALENDAR\\s*$").containsMatchIn(text)) { "This calendar file is incomplete." }
+        val text = try {
+            Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+                .removePrefix("\uFEFF")
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            throw UserError(R.string.error_ics_invalid, "Choose a valid .ics calendar file.")
+        }
+        require(Regex("(?im)^BEGIN:VCALENDAR\\s*$").containsMatchIn(text)) { throw UserError(R.string.error_ics_invalid, "Choose a valid .ics calendar file.") }
+        require(Regex("(?im)^END:VCALENDAR\\s*$").containsMatchIn(text)) { throw UserError(R.string.error_ics_incomplete, "This calendar file is incomplete.") }
         val announcedEvents = Regex("(?im)^BEGIN:VEVENT\\s*$").findAll(text).count()
-        require(announcedEvents <= MAX_EVENTS) { "Import at most $MAX_EVENTS events at a time." }
+        require(announcedEvents <= MAX_EVENTS) { throw UserError(R.string.error_import_count, "Import at most %d events at a time.", MAX_EVENTS) }
         val calendars = Biweekly.parse(text).defaultTimezone(TimeZone.getDefault()).all()
-        require(calendars.isNotEmpty()) { "No calendar was found in this file." }
+        require(calendars.isNotEmpty()) { throw UserError(R.string.error_ics_no_calendar, "No calendar was found in this file.") }
         val total = calendars.sumOf { it.events.size }
-        require(total <= MAX_EVENTS && total == announcedEvents) { "This calendar contains malformed event data." }
+        require(total <= MAX_EVENTS && total == announcedEvents) { throw UserError(R.string.error_ics_malformed, "This calendar contains malformed event data.") }
         val messages = mutableListOf<String>()
         val result = mutableListOf<ImportEvent>()
         fun message(value: String) { if (messages.size < MAX_MESSAGES) messages += value }
@@ -256,6 +263,9 @@ internal object IcsCodec {
         return ICalDate(DateTimeComponents(date.year, date.monthValue, date.dayOfMonth), false)
     }
 
+    fun exportable(stored: StoredEvent): Boolean =
+        runCatching { buildCalendar(listOf(stored.copy(originalInstanceTime = null))) }.isSuccess
+
     fun buildCalendar(records: List<StoredEvent>): ICalendar {
         val calendar = ICalendar()
         calendar.setProductId("-//SunSinD//Sunlith Calendar//EN")
@@ -302,17 +312,24 @@ internal object IcsCodec {
         return calendar
     }
 
+    private val ICS_DATE_TOKEN = Regex("^\\d{8}(?:T\\d{6}Z?)?$")
+
     private fun addDateList(event: VEvent, name: String, raw: String?) {
         if (raw.isNullOrBlank()) return
-        require('\r' !in raw && '\n' !in raw) { "This calendar contains unsupported multi-line recurrence dates." }
-        val separator = raw.indexOf(':')
-        if (separator >= 0 && raw.substring(0, separator).startsWith("TZID=")) {
-            val prop = RawProperty(name, raw.substring(separator + 1))
-            prop.parameters.timezoneId = raw.substring(5, separator)
-            event.addProperty(prop)
-        } else {
-            require(';' !in raw && ':' !in raw) { "This calendar contains unsupported recurrence date formatting." }
-            event.addProperty(RawProperty(name, raw))
+        // The provider stores one list per line, as dates, Zone;dates or TZID=Zone:dates. Dates ending in Z are UTC in any zone.
+        raw.split('\n').filter(String::isNotBlank).forEach { line ->
+            val separator = line.indexOf(if (line.startsWith("TZID=")) ':' else ';')
+            require(!line.startsWith("TZID=") || separator >= 0) { "This calendar contains unsupported recurrence date formatting." }
+            val zone = if (separator < 0) null else line.substring(0, separator).removePrefix("TZID=").also(ZoneId::of)
+            val list = line.substring(separator + 1)
+            require(list.isNotBlank() && list.none { it == ';' || it == ':' || it == '\r' }) { "This calendar contains unsupported recurrence date formatting." }
+            val items = list.split(',')
+            require(items.all { ICS_DATE_TOKEN.matches(it) }) { "This calendar contains unsupported recurrence date formatting." }
+            val (days, times) = items.partition { it.length == 8 }
+            val (utc, local) = times.partition { zone == null || it.endsWith('Z') }
+            if (days.isNotEmpty()) event.addProperty(RawProperty(name, ICalDataType.DATE, days.joinToString(",")))
+            if (utc.isNotEmpty()) event.addProperty(RawProperty(name, utc.joinToString(",")))
+            if (local.isNotEmpty()) event.addProperty(RawProperty(name, local.joinToString(",")).apply { parameters.timezoneId = zone })
         }
     }
 }

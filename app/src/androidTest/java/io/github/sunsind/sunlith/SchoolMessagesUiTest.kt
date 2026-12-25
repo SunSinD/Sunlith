@@ -38,6 +38,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import io.github.sunsind.sunlith.school.SchoolAdminNotice
 import io.github.sunsind.sunlith.school.SchoolAdminStatus
+import io.github.sunsind.sunlith.school.SchoolAlert
 import io.github.sunsind.sunlith.school.SchoolCollegeNotice
 import io.github.sunsind.sunlith.school.SchoolCalendarChoice
 import io.github.sunsind.sunlith.school.SchoolMessagesController
@@ -45,7 +46,7 @@ import io.github.sunsind.sunlith.school.SchoolMessagesState
 import io.github.sunsind.sunlith.school.SchoolNoticeStatus
 import io.github.sunsind.sunlith.school.SchoolNoticeSuggestion
 import io.github.sunsind.sunlith.school.SchoolPortalLink
-import io.github.sunsind.sunlith.school.SchoolNotificationPreferences
+import io.github.sunsind.sunlith.school.SchoolPortalLinks
 import io.github.sunsind.sunlith.school.SchoolScheduleController
 import io.github.sunsind.sunlith.school.SchoolScheduleState
 import io.github.sunsind.sunlith.ui.SchoolMessagesScreen
@@ -105,17 +106,17 @@ class SchoolMessagesUiTest {
     @Test
     fun connectedScheduleOpensMessagesAndBackReturnsToTheSameSchoolConnection() = checked {
         show(adminState(), fromSchedule = true)
-        node(By.text(text(R.string.school_messages_open))).click()
+        node(By.text(text(R.string.school_messages_title))).click()
         node(tag("school_messages_screen"))
         node(tag("school_admin_list"))
         assertFalse(device.hasObject(tag("school_messages_tab_mail")))
         assertFalse(device.hasObject(tag("school_messages_tab_admin")))
-        node(By.desc(text(R.string.school_messages_refresh))).click()
+        node(By.desc(text(R.string.action_refresh))).click()
         await { controller.refreshCalls == 2 }
         device.pressBack()
         node(By.text(text(R.string.school_title)))
         node(By.text("fixture-student"))
-        node(By.text(text(R.string.school_messages_open)))
+        node(By.text(text(R.string.school_messages_title)))
         assertFalse(device.hasObject(tag("school_messages_screen")))
         assertEquals("Returning from Messages must keep the school setup open.", 0, backedOut)
         assertTrue(openedUrls.isEmpty())
@@ -272,7 +273,7 @@ class SchoolMessagesUiTest {
     fun disconnectedMessagesExplainSetupAndDisableManualRefresh() = checked {
         show(SchoolMessagesState())
         node(By.text(text(R.string.school_messages_not_connected)))
-        val refresh = generateSequence(node(By.desc(text(R.string.school_messages_refresh)))) { it.parent }
+        val refresh = generateSequence(node(By.desc(text(R.string.action_refresh)))) { it.parent }
             .first { it.isClickable }
         assertFalse(refresh.isEnabled)
         assertFalse(device.hasObject(tag("school_admin_list")))
@@ -455,7 +456,7 @@ class SchoolMessagesUiTest {
         val resolved = mutableListOf<String>()
         var resolvedUrl: String? = null
         override suspend fun refresh() { refreshCalls++ }
-        override suspend fun portalLinks(): List<SchoolPortalLink> = links
+        override suspend fun loadPortalLinks(): SchoolPortalLinks = SchoolPortalLinks.Loaded(links)
         override suspend fun resolvePortalLink(code: String): String? { resolved += code; return resolvedUrl }
     }
 
@@ -465,7 +466,8 @@ class SchoolMessagesUiTest {
             availableCalendars = listOf(SchoolCalendarChoice(71, "Synthetic school calendar")), calendarsLoaded = true))
         override suspend fun refresh() { }
         override suspend fun connect(portalAddress: String, username: String, password: String, timeZone: String, calendarId: Long?) = error("This fixture must not connect to a portal.")
-        override suspend fun setNotifications(preferences: SchoolNotificationPreferences) = error("This fixture must not change notification settings.")
+        override suspend fun setNotificationsEnabled(enabled: Boolean) = error("This fixture must not change notification settings.")
+        override suspend fun setCategory(alert: SchoolAlert, enabled: Boolean) = error("This fixture must not change notification settings.")
         override suspend fun applyPendingChanges() = error("This fixture must not apply calendar changes.")
         override suspend fun discardPendingChanges() = error("This fixture must not discard calendar changes.")
         override suspend fun disconnect(removeSchoolEvents: Boolean) = error("This fixture must not disconnect the school.")

@@ -201,7 +201,10 @@ fun DeviceLinkScreen(vm: SunlithViewModel) {
     // One tap: probe FileProvider BEFORE createPairing() (which rotates the token), then share from private cache.
     // No provider -> fall back to the save-file picker untouched, so no pairing is created for a cancelled picker.
     fun connectComputer() {
-        if (busy || ids.isEmpty() || host.isBlank()) return
+        if (busy || host.isBlank()) return
+        // A calendar deleted while it was shared has no row left to untick.
+        ids = ids.filter { id -> vm.calendars.any { it.id == id } }.toSet()
+        if (ids.isEmpty()) return
         scope.launch {
             busy = true
             var created = false
@@ -446,7 +449,6 @@ private object DeviceLinkScreenMemory {
 private const val PAIRING_SHARE_DIR = "pairing-share"
 private const val PAIRING_SHARE_NAME = "sunlith-pairing.json"
 
-/** Tailscale IPv4 range 100.64.0.0/10, mirroring DeviceLinkNetwork.isTailscale (not public API). */
 private fun addressKindRes(kind: DeviceLinkAddressKind?): Int = when (kind) {
     DeviceLinkAddressKind.TAILSCALE -> R.string.connection_setup_address_tailscale
     DeviceLinkAddressKind.VPN -> R.string.connection_setup_address_other_vpn

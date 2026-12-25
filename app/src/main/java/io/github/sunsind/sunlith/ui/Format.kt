@@ -12,9 +12,11 @@ import io.github.sunsind.sunlith.data.CalendarEvent
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
@@ -69,7 +71,7 @@ class Formats(private val context: Context, val locale: Locale) {
         }
     }
 
-    fun repeat(rule: String?): String {
+    fun repeat(rule: String?, allDay: Boolean): String {
         val r = context.resources
         if (rule.isNullOrBlank()) return r.getString(R.string.repeat_none)
         RepeatPreset.match(rule)?.let { return r.getString(it.label) }
@@ -99,7 +101,7 @@ class Formats(private val context: Context, val locale: Locale) {
         }
         parts["COUNT"]?.toIntOrNull()?.let { out += r.getQuantityString(R.plurals.repeat_count, it, it) }
         parts["UNTIL"]?.let { until ->
-            runCatching { LocalDate.parse(until.take(8), DateTimeFormatter.BASIC_ISO_DATE) }.getOrNull()?.let {
+            repeatUntilDate(until, allDay, ZoneId.systemDefault())?.let {
                 out += r.getString(R.string.repeat_until, dayShortWithYear(it))
             }
         }
@@ -113,6 +115,15 @@ class Formats(private val context: Context, val locale: Locale) {
         )
     }
 }
+
+/** The last local date of a repeat. Timed events store UNTIL as a UTC instant, all-day events as a plain date. */
+internal fun repeatUntilDate(until: String, allDay: Boolean, zone: ZoneId): LocalDate? = runCatching {
+    val raw = until.trim().uppercase(Locale.ROOT)
+    if (allDay || !raw.endsWith("Z")) LocalDate.parse(raw.take(8), DateTimeFormatter.BASIC_ISO_DATE)
+    else LocalDateTime.parse(raw, UNTIL_UTC).atZone(ZoneOffset.UTC).withZoneSameInstant(zone).toLocalDate()
+}.getOrNull()
+
+private val UNTIL_UTC = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'", Locale.ROOT)
 
 @Composable
 fun rememberFormats(): Formats {
@@ -174,12 +185,7 @@ fun indexByDay(events: List<CalendarEvent>, zone: ZoneId, from: LocalDate, to: L
     return map.mapValues { (_, list) -> list.sortedWith(order) }
 }
 
-fun gridStart(month: YearMonth, mondayFirst: Boolean): LocalDate {
-    val first = month.atDay(1)
-    val startDow = if (mondayFirst) DayOfWeek.MONDAY else DayOfWeek.SUNDAY
-    val offset = (first.dayOfWeek.value - startDow.value + 7) % 7
-    return first.minusDays(offset.toLong())
-}
+fun gridStart(month: YearMonth, mondayFirst: Boolean): LocalDate = weekStart(month.atDay(1), mondayFirst)
 
 fun weekStart(date: LocalDate, mondayFirst: Boolean): LocalDate {
     val startDow = if (mondayFirst) DayOfWeek.MONDAY else DayOfWeek.SUNDAY

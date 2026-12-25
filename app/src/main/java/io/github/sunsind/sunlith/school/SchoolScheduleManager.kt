@@ -212,9 +212,6 @@ class SchoolScheduleManager internal constructor(
         ready.await()
         withContext(Dispatchers.IO) { mutex.withLock { pending = null; pendingPlan = null; notifier.clearReview(); publish() } }
     }
-    override suspend fun setNotifications(preferences: SchoolNotificationPreferences) {
-        updateNotifications { preferences }
-    }
     override suspend fun setNotificationsEnabled(enabled: Boolean) = updateNotifications { it.copy(enabled = enabled) }
     override suspend fun setCategory(alert: SchoolAlert, enabled: Boolean) = updateNotifications {
         it.copy(categories = if (enabled) it.categories + alert else it.categories - alert)
@@ -247,13 +244,7 @@ class SchoolScheduleManager internal constructor(
                         stage = Stage.CALENDAR
                         val disconnecting = current.copy(disconnecting = if (removeSchoolEvents) "remove" else "release")
                         store.save(disconnecting); record = disconnecting
-                        writer.disconnect(disconnecting, removeSchoolEvents)
-                        AppRefresh.refresh(context)
-                        store.clear(); record = null; pending = null; pendingPlan = null
-                        notices?.clear()
-                        context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
-                        notifier.clearAll()
-                        publish()
+                        recover()
                     }
                 } } finally { disconnectRequested = false }
             }

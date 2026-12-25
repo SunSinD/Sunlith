@@ -1,6 +1,5 @@
 package io.github.sunsind.sunlith.school
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 
 data class SchoolPortalLink(val code: String, val description: String)
@@ -31,9 +30,7 @@ data class SchoolMessagesState(
 interface SchoolMessagesController {
     val state: StateFlow<SchoolMessagesState>
     suspend fun refresh()
-    suspend fun portalLinks(): List<SchoolPortalLink>
     suspend fun resolvePortalLink(code: String): String?
-    /** Like [portalLinks], but keeps a real empty list apart from sign-in, network and unexpected answers. */
-    suspend fun loadPortalLinks(): SchoolPortalLinks = try { SchoolPortalLinks.Loaded(portalLinks()) }
-        catch (e: CancellationException) { throw e } catch (_: Exception) { SchoolPortalLinks.Failed(SchoolAdminStatus.NETWORK) }
+    /** Keeps a real empty list apart from sign-in, network and unexpected answers. */
+    suspend fun loadPortalLinks(): SchoolPortalLinks
 }

@@ -132,11 +132,10 @@ internal fun ContinuousTimeline(
     }
     // Use the same quiet hours throughout the loaded window; dragging must not resize the time grid.
     val grouped = vm.groupEmptyHours
-    val mappedOccupied = if (grouped) cachedOccupied else emptyList()
     val gapPx = with(density) { maxOf(48.dp, lineSize * 3f).toPx() }
-    val axis = remember(hourPx, mappedOccupied, grouped, gapPx) { TimelineAxis(hourPx, mappedOccupied, grouped, gapPx) }
+    val axis = remember(hourPx, cachedOccupied, grouped, gapPx) { TimelineAxis(hourPx, cachedOccupied, grouped, gapPx) }
     val zoomAxis by rememberUpdatedState { percent: Float ->
-        TimelineAxis(with(density) { timelineHourHeight(percent).toPx() }, mappedOccupied, grouped, gapPx)
+        TimelineAxis(with(density) { timelineHourHeight(percent).toPx() }, cachedOccupied, grouped, gapPx)
     }
     val pinchScope = rememberCoroutineScope()
     val latestAxis by rememberUpdatedState(axis)
@@ -366,7 +365,7 @@ internal fun ContinuousTimeline(
             ) {
                 // Gap labels share the same mapping as the columns, so no event can drift away from its hour.
                 Box(Modifier.width(gutter).height(height)) {
-                    HourRail(labels, railStyle, hourPx, Modifier.fillMaxSize(), axis, overhang = edgePx)
+                    HourRail(labels, railStyle, Modifier.fillMaxSize(), axis, overhang = edgePx)
                 }
                 LazyRow(state = row, modifier = Modifier.weight(1f).height(height), flingBehavior = snap) {
                     items(TIMELINE_DAYS, key = { origin + it - TIMELINE_CENTER }, contentType = { "timeline_day" }) { i ->
@@ -396,26 +395,8 @@ internal fun ContinuousTimeline(
         }
     }
     if (overflowEvents.isNotEmpty()) {
-        // Details opens with no fade and the chooser stays until the frame that draws it, so the week never shows
-        // between the chooser and the event. A plain dismiss closes at once.
-        val chooserScope = rememberCoroutineScope()
-        val opening = remember { booleanArrayOf(false) }
-        TimelineEventList(overflowEvents, f,
-            onOpen = { event ->
-                if (!opening[0]) {
-                    opening[0] = true
-                    vm.openInstantly(Screen.Details(event))
-                }
-            },
-            onClose = {
-                if (!opening[0]) overflowEvents = emptyList()
-                else chooserScope.launch {
-                    try { withFrameNanos { }; withFrameNanos { } } finally {
-                        opening[0] = false
-                        overflowEvents = emptyList()
-                    }
-                }
-            })
+        val chooser = rememberChooserHandoff(vm) { overflowEvents = emptyList() }
+        TimelineEventList(overflowEvents, f, onOpen = chooser.open, onClose = chooser.close)
     }
 }
 

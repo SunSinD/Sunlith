@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.sunsind.sunlith"
         minSdk = 26
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.8.1"
+        versionCode = 25
+        versionName = "0.8.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

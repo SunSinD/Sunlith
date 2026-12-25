@@ -47,12 +47,11 @@ class DemoFixtureTest {
     }
 
     /** Seeds the demo calendar and its settings and launches the app. The caller restores the preferences. */
-    fun seedAndLaunch() {
+    fun seedAndLaunch(account: String = "Sunlith demo"): Long {
         requireEmulator()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val repository = CalendarRepository(context)
-        val account = "Sunlith demo"
         val previous = context.contentResolver.query(
             Calendars.CONTENT_URI,
             arrayOf(Calendars._ID),
@@ -108,6 +107,7 @@ class DemoFixtureTest {
             putString("demoDate", today.toString())
             putString("demoData", "Synthetic sample events, created only by instrumentation on an emulator.")
         })
+        return calendarId
     }
 }
 

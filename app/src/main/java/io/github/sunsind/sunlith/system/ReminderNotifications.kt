@@ -22,10 +22,8 @@ import io.github.sunsind.sunlith.data.CalendarEvent
 import io.github.sunsind.sunlith.data.CalendarDates
 import io.github.sunsind.sunlith.data.CalendarRepository
 import java.text.SimpleDateFormat
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.Duration
 import java.util.Date
 import java.util.Locale
@@ -53,7 +51,7 @@ object ReminderNotifications {
         val snooze = PendingIntent.getBroadcast(context, id, eventIntent(context, "SNOOZE", event, minutes), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val dismiss = PendingIntent.getBroadcast(context, id, eventIntent(context, "DISMISS", event, minutes), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val time = if (event.allDay) context.getString(R.string.all_day) else context.getString(
-            R.string.notification_time_range,
+            R.string.time_range,
             formatLocalTime(context, event.startMillis),
             formatLocalTime(context, event.endMillis),
         )
@@ -154,8 +152,8 @@ internal enum class ReminderTimingState { FUTURE, STARTING, ONGOING, PAST }
 internal data class ReminderTiming(val state: ReminderTimingState, val amount: Duration, val startMillis: Long)
 
 internal fun reminderTiming(event: CalendarEvent, nowMillis: Long, zone: ZoneId): ReminderTiming {
-    val start = if (event.allDay) CalendarDates.allDayDate(event.startMillis).atStartOfDay(zone).toInstant().toEpochMilli() else event.startMillis
-    val end = if (event.allDay) CalendarDates.allDayDate(event.endMillis).atStartOfDay(zone).toInstant().toEpochMilli() else event.endMillis
+    val start = CalendarDates.localMillis(event.startMillis, event.allDay, zone)
+    val end = CalendarDates.localMillis(event.endMillis, event.allDay, zone)
     return when {
         nowMillis < start -> ReminderTiming(ReminderTimingState.FUTURE, Duration.ofMillis(start - nowMillis), start)
         nowMillis == start || (nowMillis - start < 60_000L && nowMillis < end) -> ReminderTiming(ReminderTimingState.STARTING, Duration.ZERO, start)
@@ -171,10 +169,10 @@ private fun formatTiming(context: Context, event: CalendarEvent, nowMillis: Long
     val starts = context.getString(R.string.notification_starts_at, start)
     val started = context.getString(R.string.notification_started_at, start)
     return when (timing.state) {
-        ReminderTimingState.FUTURE -> context.getString(R.string.notification_timing_future, futureDistance(context, timing.amount), starts)
+        ReminderTimingState.FUTURE -> context.getString(R.string.notification_content, futureDistance(context, timing.amount), starts)
         ReminderTimingState.STARTING -> context.getString(R.string.notification_timing_now, starts)
         ReminderTimingState.ONGOING -> context.getString(R.string.notification_timing_ongoing, started)
-        ReminderTimingState.PAST -> context.getString(R.string.notification_timing_past, pastDistance(context, timing.amount), start)
+        ReminderTimingState.PAST -> context.getString(R.string.notification_content, pastDistance(context, timing.amount), start)
     }
 }
 
@@ -219,10 +217,7 @@ private fun formatLocalTime(context: Context, millis: Long): String {
 private fun formatStart(context: Context, event: CalendarEvent, zone: ZoneId): String {
     val locale = context.resources.configuration.locales[0] ?: Locale.getDefault()
     val pattern = DateFormat.getBestDateTimePattern(locale, "yMMMd")
-    val instant = if (event.allDay) {
-        CalendarDates.allDayDate(event.startMillis).atStartOfDay(zone).toInstant()
-    } else Instant.ofEpochMilli(event.startMillis)
-    return SimpleDateFormat(pattern, locale).apply { timeZone = TimeZone.getDefault() }.format(Date.from(instant))
+    return SimpleDateFormat(pattern, locale).apply { timeZone = TimeZone.getDefault() }.format(Date(CalendarDates.localMillis(event.startMillis, event.allDay, zone)))
 }
 
 object ReminderScheduler {
@@ -254,7 +249,7 @@ object ReminderScheduler {
         }
         var next: Triple<CalendarEvent, Int, Long>? = null
         events.forEach { event -> reminders[event.id].orEmpty().forEach { minutes ->
-            val at = effectiveStart(event) - minutes.toLong() * 60_000L
+            val at = CalendarDates.localMillis(event.startMillis, event.allDay, zone) - minutes.toLong() * 60_000L
             val key = "${event.id}:${event.startMillis}:$minutes"
             if (at in (now - 120_000L)..now && !ReminderNotifications.wasShown(context, key)) ReminderNotifications.post(context, event, minutes)
             if (at > now && !ReminderNotifications.wasShown(context, key) && (next == null || at < next!!.third)) next = Triple(event, minutes, at)
@@ -282,10 +277,6 @@ object ReminderScheduler {
         if (settings.hasChosenCalendars && draft.calendarId !in settings.selectedCalendarIds) return null
         return repo.events(begin - 86_400_000L, begin + 86_400_000L, setOf(draft.calendarId)).firstOrNull { it.id == id && it.startMillis == begin }
     }
-
-    internal fun effectiveStart(event: CalendarEvent): Long = if (event.allDay)
-        Instant.ofEpochMilli(event.startMillis).atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    else event.startMillis
 
     private fun nextIntent(context: Context, data: Intent? = null): PendingIntent {
         val intent = Intent(context, NotificationActionReceiver::class.java).setAction("${context.packageName}.NEXT_REMINDER")
@@ -353,8 +344,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         AppRefresh.executor.execute {
             try {
                 val action = intent.action?.substringAfterLast('.')
+                val tag = "${intent.getLongExtra("event_id", -1)}:${intent.getLongExtra("event_begin", -1)}:${intent.getIntExtra("minutes", 0)}"
                 if (action == "DISMISS") {
-                    val tag = "${intent.getLongExtra("event_id", -1)}:${intent.getLongExtra("event_begin", -1)}:${intent.getIntExtra("minutes", 0)}"
                     context.getSystemService(NotificationManager::class.java).cancel(tag, 0)
                     SnoozedReminders.cancel(context, intent)
                     return@execute
@@ -363,15 +354,13 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     SnoozedReminders.fire(context, intent)
                     return@execute
                 }
-                val event = runCatching { ReminderScheduler.resolve(context, intent) }.getOrNull()
+                val resolved = runCatching { ReminderScheduler.resolve(context, intent) }
+                if (action == "SNOOZE" && resolved.isSuccess) context.getSystemService(NotificationManager::class.java).cancel(tag, 0)
+                val event = resolved.getOrNull()
                 if (event != null) {
                     val minutes = intent.getIntExtra("minutes", 0)
-                    val tag = "${event.id}:${event.startMillis}:$minutes"
                     when (action) {
-                        "SNOOZE" -> {
-                            context.getSystemService(NotificationManager::class.java).cancel(tag, 0)
-                            SnoozedReminders.schedule(context, event, minutes, System.currentTimeMillis() + 600_000L)
-                        }
+                        "SNOOZE" -> SnoozedReminders.schedule(context, event, minutes, System.currentTimeMillis() + 600_000L)
                         "NEXT_REMINDER" -> ReminderNotifications.post(context, event, minutes)
                     }
                 }

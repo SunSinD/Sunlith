@@ -1,6 +1,5 @@
 package io.github.sunsind.sunlith
 
-import android.Manifest
 import android.app.LocaleManager
 import android.content.Context
 import android.content.Intent
@@ -60,11 +59,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class CalendarTodoTest {
-    @get:Rule val permissions: GrantPermissionRule = GrantPermissionRule.grant(*buildList {
-        add(Manifest.permission.READ_CALENDAR)
-        add(Manifest.permission.WRITE_CALENDAR)
-        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-    }.toTypedArray())
+    @get:Rule val permissions: GrantPermissionRule = computerConnectionPermissions()
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private lateinit var context: Context
@@ -289,7 +284,7 @@ class CalendarTodoTest {
         awaitState("The compact parent action menu must open To-do") { vm.stack.lastOrNull() == Screen.Todo }
     }
 
-    @Test fun finalMinuteDayLabelsScrollAboveFloatingActionsAtEveryZoom() {
+    @Test fun finalMinuteDayLabelsScrollAboveFloatingActions() {
         val day = LocalDate.now().plusDays(2)
         val id = repository.saveEvent(EventDraft(calendarId = calendarId, title = "Synthetic final-minute zoom check",
             startMillis = at(day, 23 * 60 + 59), endMillis = at(day.plusDays(1), 0), reminderMinutes = emptyList()))
@@ -302,16 +297,13 @@ class CalendarTodoTest {
         awaitState("The final-minute fixture must load and finish positioning") {
             !vm.loadingEvents && !vm.pendingDayFocus && vm.events.any { it.id == id }
         }
-        listOf(50, 100, 200).forEach { zoom ->
-            onMain { vm.changeDayTimelineZoom(zoom) }
-            revealTimelineEvent(id)
-            val body = node(By.pkg(context.packageName).res("calendar_timeline")).visibleBounds
-            val event = node(By.pkg(context.packageName).res("timeline_event_$id")).visibleBounds
-            val safeBottom = body.bottom - (104 * context.resources.displayMetrics.density).toInt()
-            assertTrue("The whole midnight label must scroll above floating actions at $zoom%: $event / $body",
-                event.top >= body.top && event.bottom <= safeBottom)
-            captureFinal("day-midnight-zoom-$zoom")
-        }
+        revealTimelineEvent(id)
+        val body = node(By.pkg(context.packageName).res("calendar_timeline")).visibleBounds
+        val event = node(By.pkg(context.packageName).res("timeline_event_$id")).visibleBounds
+        val safeBottom = body.bottom - (104 * context.resources.displayMetrics.density).toInt()
+        assertTrue("The whole midnight label must scroll above floating actions: $event / $body",
+            event.top >= body.top && event.bottom <= safeBottom)
+        captureFinal("day-midnight")
     }
 
     @Test fun optInSyntheticV068DisplayCheckpoints() {
@@ -386,7 +378,7 @@ class CalendarTodoTest {
         revealTimelineEvent(requireNotNull(weekIds[4L]))
         captureFinal("seven-day-continuous")
         onMain {
-            vm.changeDayLayout("timeline"); vm.changeDayTimelineZoom(100)
+            vm.changeDayLayout("timeline")
             vm.changeViewMode(ViewMode.Day); vm.selectAndFocus(friday)
         }
         awaitState("The Day timeline must load its short events") { !vm.loadingEvents && vm.events.any { it.id == shortId } && !vm.pendingDayFocus }

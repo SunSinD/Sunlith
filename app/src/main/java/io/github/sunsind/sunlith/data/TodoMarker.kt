@@ -55,9 +55,7 @@ internal object TodoIdentity {
         return "${event.calendarId}:$masterId:$occurrence"
     }
 
-    fun availableAt(event: CalendarEvent, zone: ZoneId): Long = if (event.allDay)
-        CalendarDates.allDayDate(event.startMillis).atStartOfDay(zone).toInstant().toEpochMilli()
-    else event.startMillis
+    fun availableAt(event: CalendarEvent, zone: ZoneId): Long = CalendarDates.localMillis(event.startMillis, event.allDay, zone)
 }
 
 /**

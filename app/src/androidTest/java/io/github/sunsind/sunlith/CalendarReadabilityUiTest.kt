@@ -370,26 +370,12 @@ class CalendarReadabilityUiTest {
         val event = gym()
         val pendingRead = AtomicReference<CountDownLatch?>(null)
         val releases = mutableListOf<CountDownLatch>()
-        val resolver = ContentResolver.wrap(object : ContentProvider() {
-            override fun onCreate() = true
-            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
-                if (uri.pathSegments == listOf("events", event.id.toString())) {
-                    pendingRead.get()?.let { release ->
-                        check(release.await(8, TimeUnit.SECONDS)) { "The held Details provider read was not released." }
-                    }
+        val heldContext = forwardingCalendarContext(app) { uri ->
+            if (uri.pathSegments == listOf("events", event.id.toString())) {
+                pendingRead.get()?.let { release ->
+                    check(release.await(8, TimeUnit.SECONDS)) { "The held Details provider read was not released." }
                 }
-                return app.contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)
             }
-            override fun getType(uri: Uri) = app.contentResolver.getType(uri)
-            override fun insert(uri: Uri, values: ContentValues?) = app.contentResolver.insert(uri, values)
-            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = app.contentResolver.delete(uri, selection, selectionArgs)
-            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = app.contentResolver.update(uri, values, selection, selectionArgs)
-        }.apply {
-            attachInfo(app, android.content.pm.ProviderInfo().apply { authority = "com.android.calendar"; exported = false })
-        })
-        val heldContext = object : ContextWrapper(app) {
-            override fun getApplicationContext(): Context = this
-            override fun getContentResolver() = resolver
         }
         val repositoryField = SunlithViewModel::class.java.getDeclaredField("repo").apply { isAccessible = true }
         val originalRepository = repositoryField.get(vm)
@@ -454,27 +440,13 @@ class CalendarReadabilityUiTest {
         val originalRecord = requireNotNull(store.load())
         val pendingRead = AtomicReference<Pair<CountDownLatch, CountDownLatch>?>(null)
         val releases = mutableListOf<CountDownLatch>()
-        val resolver = ContentResolver.wrap(object : ContentProvider() {
-            override fun onCreate() = true
-            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
-                if (uri.pathSegments == listOf("events", event.id.toString())) {
-                    pendingRead.get()?.let { (entered, release) ->
-                        entered.countDown()
-                        check(release.await(30, TimeUnit.SECONDS)) { "The ownership-only Details read was not released." }
-                    }
+        val heldContext = forwardingCalendarContext(app) { uri ->
+            if (uri.pathSegments == listOf("events", event.id.toString())) {
+                pendingRead.get()?.let { (entered, release) ->
+                    entered.countDown()
+                    check(release.await(30, TimeUnit.SECONDS)) { "The ownership-only Details read was not released." }
                 }
-                return app.contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)
             }
-            override fun getType(uri: Uri) = app.contentResolver.getType(uri)
-            override fun insert(uri: Uri, values: ContentValues?) = app.contentResolver.insert(uri, values)
-            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = app.contentResolver.delete(uri, selection, selectionArgs)
-            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = app.contentResolver.update(uri, values, selection, selectionArgs)
-        }.apply {
-            attachInfo(app, android.content.pm.ProviderInfo().apply { authority = "com.android.calendar"; exported = false })
-        })
-        val heldContext = object : ContextWrapper(app) {
-            override fun getApplicationContext(): Context = this
-            override fun getContentResolver() = resolver
         }
         val repositoryField = SunlithViewModel::class.java.getDeclaredField("repo").apply { isAccessible = true }
         val originalRepository = repositoryField.get(vm)
@@ -737,7 +709,7 @@ class CalendarReadabilityUiTest {
     private fun assertRenderedMonthCourseFill() {
         val day = (-4L..2L).map { friday.plusDays(it) }.first { it != friday && it.month == friday.month && it.year == friday.year }
         val event = vm.eventsByDay.getValue(day).single()
-        val slot = vm.courseColorSlots.getValue(requireNotNull(event.school).courseKey)
+        val slot = vm.courseColorSlots.getValue(requireNotNull(event.school).course)
         assertRenderedFill(node(By.res("calendar_full_month")).visibleBounds,
             courseColors(slot, dark = false).container.toArgb(),
             "The full month must visibly draw a school course chip at the current font size")
@@ -786,16 +758,7 @@ class CalendarReadabilityUiTest {
 
     private fun headerViewport(): Rect = readFresh {
         // Descendant accessibility bounds can extend into the fixed hour gutter. Use the rendered date strip itself.
-        device.findObject(By.res("calendar_timeline_headers"))?.visibleBounds
-            ?: device.findObject(By.clazz("android.widget.HorizontalScrollView").hasDescendant(By.checkable(true)))?.visibleBounds
-            ?: run {
-                val timeline = requireNotNull(device.findObject(By.res("calendar_timeline"))).visibleBounds
-                val headers = device.findObjects(By.descContains(", ")).filter {
-                    it.isCheckable && it.visibleBounds.bottom <= timeline.top
-                }.map { it.visibleBounds }
-                check(headers.isNotEmpty()) { "The fitted timeline must expose its date headers" }
-                Rect(headers.minOf { it.left }, headers.minOf { it.top }, headers.maxOf { it.right }, headers.maxOf { it.bottom })
-            }
+        node(By.res("calendar_timeline_headers")).visibleBounds
     }
 
     // At 200% text a week spans several screens. Each drag advances a readable column.
@@ -966,20 +929,17 @@ class CalendarReadabilityUiTest {
         }
         fun move(down: Boolean) {
             val timeline = readFresh { device.findObject(By.res("calendar_timeline"))?.visibleBounds }
-            if (timeline != null) {
+            val area = timeline ?: requireNotNull(viewport()) { "Required vertical scroll viewport is missing: $selector" }
+            val x = if (timeline != null) {
                 // The fixed hour rail stays clear of floating buttons and the sideways day columns.
                 val inset = (16 * base.resources.displayMetrics.density).toInt()
-                val x = if (rtl) timeline.right - inset else timeline.left + inset
-                val upper = timeline.top + timeline.height() * 28 / 100
-                val lower = timeline.top + timeline.height() * 72 / 100
-                dragVertically(x, if (down) lower else upper, if (down) upper else lower)
+                if (rtl) timeline.right - inset else timeline.left + inset
             } else {
-                val area = requireNotNull(viewport()) { "Required vertical scroll viewport is missing: $selector" }
-                val x = area.left + area.width() / 3
-                val upper = area.top + area.height() * 28 / 100
-                val lower = area.top + area.height() * 72 / 100
-                dragVertically(x, if (down) lower else upper, if (down) upper else lower)
+                area.left + area.width() / 3
             }
+            val upper = area.top + area.height() * 28 / 100
+            val lower = area.top + area.height() * 72 / 100
+            dragVertically(x, if (down) lower else upper, if (down) upper else lower)
             idle()
         }
         visible()?.let { return it }
@@ -1188,4 +1148,25 @@ class CalendarReadabilityUiTest {
     private fun item(id: String, course: String, title: String, day: LocalDate, start: Int, end: Int, room: String, absent: Boolean = false) =
         SchoolItem(id, "$course-$day", title, course, "00001", "T", "01", day, at(day, start), at(day, end), false, zone.id,
             listOf("Synthetic teacher"), listOf(room), if (id == "gym-1") listOf("Synthetic first-period absence only") else emptyList(), absent)
+}
+
+@androidx.annotation.RequiresApi(29)
+internal fun forwardingCalendarContext(base: Context, onQuery: (Uri) -> Unit): Context {
+    val resolver = ContentResolver.wrap(object : ContentProvider() {
+        override fun onCreate() = true
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
+            onQuery(uri)
+            return base.contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)
+        }
+        override fun getType(uri: Uri) = base.contentResolver.getType(uri)
+        override fun insert(uri: Uri, values: ContentValues?) = base.contentResolver.insert(uri, values)
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = base.contentResolver.delete(uri, selection, selectionArgs)
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = base.contentResolver.update(uri, values, selection, selectionArgs)
+    }.apply {
+        attachInfo(base, android.content.pm.ProviderInfo().apply { authority = "com.android.calendar"; exported = false })
+    })
+    return object : ContextWrapper(base) {
+        override fun getApplicationContext(): Context = this
+        override fun getContentResolver() = resolver
+    }
 }

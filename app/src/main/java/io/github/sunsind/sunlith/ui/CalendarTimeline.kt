@@ -1015,7 +1015,7 @@ internal fun Timeline(
                         .padding(top = edge, bottom = with(density) { bottomPadPx.toDp() }),
                 ) {
                     Box(Modifier.width(gutter).height(timelineHeight)) {
-                        HourRail(hourLabels, railStyle, hourPx, Modifier.fillMaxSize(), axis, overhang = edgePx)
+                        HourRail(hourLabels, railStyle, Modifier.fillMaxSize(), axis, overhang = edgePx)
                     }
                     Box(Modifier.weight(1f).height(timelineHeight).then(dayArea)) {
                         Row(
@@ -1129,8 +1129,7 @@ internal suspend fun awaitScrollable(scroll: ScrollState): Boolean =
 
 @Composable
 internal fun HourRail(
-    labels: List<String>, style: TextStyle, hourPx: Float, modifier: Modifier,
-    axis: TimelineAxis = TimelineAxis(hourPx, emptyList()),
+    labels: List<String>, style: TextStyle, modifier: Modifier, axis: TimelineAxis,
     /** Pixels a label may extend past the top and bottom of the rail, into the edge room around the grid. */
     overhang: Int = 0,
 ) {
@@ -1245,7 +1244,7 @@ internal fun DayColumn(
     day: LocalDate, events: List<CalendarEvent>, zone: ZoneId, minMinutes: Int, hour: Dp, minBlockWidth: Dp,
     f: Formats, compact: CompactTimes, style: TextStyle, highlighted: String?, motion: Boolean, modifier: Modifier,
     onOpen: (CalendarEvent) -> Unit, onNew: (LocalDate) -> Unit, onOverflow: (LocalDate, List<CalendarEvent>) -> Unit,
-    axis: TimelineAxis? = null,
+    axis: TimelineAxis,
     readableLabels: Boolean = false,
     minLabelHeight: Dp = 0.dp,
 ) {
@@ -1253,8 +1252,7 @@ internal fun DayColumn(
     val clusters = remember(events, day, zone, minMinutes, readableLabels) { packTimeline(events, day, zone, minMinutes, readableLabels) }
     val density = LocalDensity.current
     val hourPx = with(density) { hour.toPx() }
-    val yAxis = axis ?: remember(hourPx) { TimelineAxis(hourPx, emptyList()) }
-    fun y(minute: Int) = yAxis.minuteToY(minute.coerceAtMost(DAY_MINUTES)) +
+    fun y(minute: Int) = axis.minuteToY(minute.coerceAtMost(DAY_MINUTES)) +
         if (readableLabels) (minute - DAY_MINUTES).coerceAtLeast(0) / 60f * hourPx else 0f
     val interaction = remember { MutableInteractionSource() }
     val keyboardFocused by interaction.collectIsFocusedAsState()
@@ -1265,9 +1263,6 @@ internal fun DayColumn(
         modifier.then(if (keyboardFocused) Modifier.border(2.dp, focusColor, RoundedCornerShape(6.dp)) else Modifier)
             .clickable(interactionSource = interaction, indication = null, onClickLabel = addLabel, role = Role.Button) { onNew(day) },
     ) {
-        val untitled = stringResource(R.string.untitled)
-        val todoLabel = stringResource(R.string.todo_tag)
-        val context = LocalContext.current
         fun height(start: Int, end: Int) =
             maxOf(if (readableLabels) minLabelHeight else 0.dp, with(density) { (y(end) - y(start)).toDp() })
         clusters.forEach { cluster ->
@@ -1275,11 +1270,9 @@ internal fun DayColumn(
             if (lanes.stacked) {
                 // Packing sorts by start, then longest first, so the card starts with the event that opens the group.
                 val first = cluster.blocks.first()
-                val start = cluster.blocks.minOf { it.start }
-                val end = cluster.blocks.maxOf { it.end }
                 EventBlock(
-                    first.event, day, zone, f, compact, style, cluster.blocks.any { highlighted == it.event.key() }, motion, end - start,
-                    Modifier.offset(y = with(density) { y(start).toDp() }).width(maxWidth).height(height(start, end)),
+                    first.event, day, zone, f, compact, style, cluster.blocks.any { highlighted == it.event.key() }, motion, cluster.end - cluster.start,
+                    Modifier.offset(y = with(density) { y(cluster.start).toDp() }).width(maxWidth).height(height(cluster.start, cluster.end)),
                     more = cluster.blocks.drop(1).map { it.event }, keepCount = readableLabels, wholeTimes = !readableLabels,
                 ) { onOverflow(day, cluster.blocks.map { it.event }) }
                 return@forEach
@@ -1311,10 +1304,7 @@ internal fun DayColumn(
                 val only = hidden.singleOrNull()?.event
                 OverflowBlock(
                     hidden.size,
-                    only?.let { e ->
-                        listOfNotNull(e.displayTitle().ifBlank { untitled }, todoLabel.takeIf { e.todo }, absenceStatus(e, f), context.timeLabel(e, day, zone, f),
-                            e.location.takeIf { it.isNotBlank() }).joinToString(", ")
-                    },
+                    only?.let { spokenEvent(it, day, zone, f) },
                     Modifier.offset(x = maxWidth - lanes.chooser, y = with(density) { y(start).toDp() })
                         .width(lanes.chooser).height(height(start, end)),
                     singleTodo = only?.todo == true,
@@ -1344,6 +1334,13 @@ private fun blockTimes(context: android.content.Context, event: CalendarEvent, d
 internal fun timelineCardTime(choices: List<String>, width: Int, lineWidth: (String) -> Int): String? =
     choices.firstOrNull { lineWidth(it) <= width }
 
+/** The spoken description of a timed event: title, to-do tag, school status, time and location. */
+@Composable
+private fun spokenEvent(event: CalendarEvent, day: LocalDate, zone: ZoneId, f: Formats): String = listOfNotNull(
+    event.displayTitle().ifBlank { stringResource(R.string.untitled) }, stringResource(R.string.todo_tag).takeIf { event.todo },
+    absenceStatus(event, f), LocalContext.current.timeLabel(event, day, zone, f), event.location.takeIf { it.isNotBlank() },
+).joinToString(", ")
+
 /**
  * One rounded card at the event's exact start, inset so neighbouring cards never touch. The label is centered
  * vertically, and also horizontally when [centered] (see [timelineCentersLabel]). Titles wrap only between words; a word wider than the card keeps its start and an ellipsis instead of
@@ -1365,22 +1362,15 @@ private fun EventBlock(
 ) {
     val context = LocalContext.current
     val typography = MaterialTheme.typography
-    val untitled = stringResource(R.string.untitled)
-    val plainTitle = event.displayTitle().ifBlank { untitled }
+    val plainTitle = event.displayTitle().ifBlank { stringResource(R.string.untitled) }
     val title = if (event.todo) "☐ $plainTitle" else plainTitle
-    val todoText = stringResource(R.string.todo_tag)
     val times = remember(event, day, zone, compact) { blockTimes(context, event, day, zone, f, compact) }
     val status = absenceStatus(event, f, compact)
-    val spokenStatus = absenceStatus(event, f)
     val rooms = remember(event.location) { compactRooms(event.location) }
-    val ownDescription = listOfNotNull(plainTitle, todoText.takeIf { event.todo }, spokenStatus, context.timeLabel(event, day, zone, f),
-        event.location.takeIf { it.isNotBlank() }).joinToString(", ")
+    val ownDescription = spokenEvent(event, day, zone, f)
     val description = if (more.isEmpty()) ownDescription else {
         val count = more.size + 1
-        context.resources.getQuantityString(R.plurals.event_count, count, count) + ": " + (listOf(ownDescription) + more.map { e ->
-            listOfNotNull(e.displayTitle().ifBlank { untitled }, todoText.takeIf { e.todo }, absenceStatus(e, f), context.timeLabel(e, day, zone, f),
-                e.location.takeIf { it.isNotBlank() }).joinToString(", ")
-        }).joinToString("; ")
+        context.resources.getQuantityString(R.plurals.event_count, count, count) + ": " + (listOf(ownDescription) + more.map { spokenEvent(it, day, zone, f) }).joinToString("; ")
     }
     val colors = eventColors(event)
     // A stack's rail shows every event of the group, the first one included, since the card itself spans the group.

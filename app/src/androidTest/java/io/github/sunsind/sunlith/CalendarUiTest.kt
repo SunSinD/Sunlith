@@ -1,6 +1,5 @@
 package io.github.sunsind.sunlith
 
-import android.Manifest
 import android.app.Activity
 import android.app.LocaleManager
 import android.content.Context
@@ -47,11 +46,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CalendarUiTest {
     @get:Rule
-    val permissions: GrantPermissionRule = GrantPermissionRule.grant(*buildList {
-        add(Manifest.permission.READ_CALENDAR)
-        add(Manifest.permission.WRITE_CALENDAR)
-        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-    }.toTypedArray())
+    val permissions: GrantPermissionRule = computerConnectionPermissions()
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private lateinit var context: Context

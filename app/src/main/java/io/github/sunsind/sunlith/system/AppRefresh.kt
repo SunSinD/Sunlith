@@ -48,8 +48,9 @@ class CalendarChangeJobService : JobService() {
                 failed = true
             } finally {
                 if (running.remove(params.jobId, stopped) && !stopped.get()) {
-                    jobFinished(params, failed)
+                    // Scheduling before finishing hands over calendar changes that arrived while this job ran.
                     if (!failed && params.jobId == JOB_ID) runCatching { schedule(this, true) }
+                    jobFinished(params, failed)
                 }
             }
         }

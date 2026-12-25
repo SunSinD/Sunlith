@@ -205,7 +205,7 @@ private fun Onboarding(vm: SunlithViewModel) {
             denied = true
             permanentlyDenied = activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_CALENDAR)
         }
-        vm.onCalendarPermissionResult()
+        vm.onResume()
     }
     OnboardingPage(
         title = stringResource(R.string.app_name),

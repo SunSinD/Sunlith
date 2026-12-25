@@ -341,13 +341,12 @@ internal class SchoolCalendarWriter(
         groups.forEach { group ->
             val candidate = ArrayList(operations).apply { addAll(group) }
             if (count > 0 && (count >= 100 || batchBytes(candidate) > BATCH_LIMIT)) {
-                boundedBatch(operations)
                 applyBatch(operations)
                 operations = batch()
                 count = 0
             }
             operations.addAll(group)
-            boundedBatch(operations)
+            localRequire(batchBytes(operations) <= BATCH_LIMIT)
             count++
         }
         if (count > 0) applyBatch(operations)
@@ -406,7 +405,7 @@ internal class SchoolCalendarWriter(
         private val CALENDAR_COLUMNS = arrayOf(Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.NAME, Calendars.OWNER_ACCOUNT, Calendars.CALENDAR_ACCESS_LEVEL)
         private val NEW_REVISION: Map<String, String?> = mapOf(Events.DELETED to "0")
         /** Columns a person edits in a calendar app. A difference from what this app last wrote means a local edit. */
-        private val USER_COLUMNS = listOf(Events.TITLE, Events.DESCRIPTION, Events.EVENT_LOCATION, Events.DTSTART, Events.DTEND,
+        internal val USER_COLUMNS = listOf(Events.TITLE, Events.DESCRIPTION, Events.EVENT_LOCATION, Events.DTSTART, Events.DTEND,
             Events.DURATION, Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.RRULE, Events.RDATE, Events.EXRULE, Events.EXDATE, Events.STATUS)
         private val MANAGED_COLUMNS = setOf(Events.CALENDAR_ID, Events.TITLE, Events.DESCRIPTION, Events.EVENT_LOCATION,
             Events.DTSTART, Events.DTEND, Events.DURATION, Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.RRULE, Events.RDATE,
@@ -439,9 +438,6 @@ internal class SchoolCalendarWriter(
         internal const val BATCH_LIMIT = 800_000
         internal const val STEP_TARGET = 700_000
         private fun localRequire(value: Boolean) { if (!value) throw SchoolFailure(SchoolError.CALENDAR_LIMIT) }
-        private fun boundedBatch(operations: ArrayList<ContentProviderOperation>) {
-            localRequire(batchBytes(operations) <= BATCH_LIMIT)
-        }
         internal fun batchBytes(operations: ArrayList<ContentProviderOperation>): Int {
             val parcel = Parcel.obtain()
             return try { parcel.writeTypedList(operations); parcel.dataSize() } finally { parcel.recycle() }

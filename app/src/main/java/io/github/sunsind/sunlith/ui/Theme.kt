@@ -98,43 +98,24 @@ fun isDarkTheme(themeMode: String): Boolean = when (themeMode) {
 fun SunlithTheme(themeMode: String, materialYou: Boolean = true, content: @Composable () -> Unit) {
     val dark = isDarkTheme(themeMode)
     val p = if (dark) DarkPalette else LightPalette
-    val neutralScheme = if (dark) {
-        darkColorScheme(
-            primary = p.accent, onPrimary = p.onAccent,
-            primaryContainer = p.raised, onPrimaryContainer = p.ink,
-            secondary = p.muted, onSecondary = p.onAccent,
-            secondaryContainer = p.raised, onSecondaryContainer = p.ink,
-            tertiary = p.muted, onTertiary = p.onAccent,
-            background = p.background, onBackground = p.ink,
-            surface = p.background, onSurface = p.ink,
-            surfaceVariant = p.raised, onSurfaceVariant = p.muted,
-            surfaceTint = Color.Transparent,
-            outline = p.faint, outlineVariant = p.line,
-            error = p.danger, onError = p.onAccent,
-            surfaceContainerLowest = p.background, surfaceContainerLow = p.surface,
-            surfaceContainer = p.surface, surfaceContainerHigh = Color(0xFF1B1B1B),
-            surfaceContainerHighest = p.raised, surfaceBright = p.raised, surfaceDim = p.background,
-            inverseSurface = p.ink, inverseOnSurface = p.background, inversePrimary = p.onAccent,
-        )
-    } else {
-        lightColorScheme(
-            primary = p.accent, onPrimary = p.onAccent,
-            primaryContainer = p.raised, onPrimaryContainer = p.ink,
-            secondary = p.muted, onSecondary = p.onAccent,
-            secondaryContainer = p.raised, onSecondaryContainer = p.ink,
-            tertiary = p.muted, onTertiary = p.onAccent,
-            background = p.background, onBackground = p.ink,
-            surface = p.background, onSurface = p.ink,
-            surfaceVariant = p.raised, onSurfaceVariant = p.muted,
-            surfaceTint = Color.Transparent,
-            outline = p.faint, outlineVariant = p.line,
-            error = p.danger, onError = p.onAccent,
-            surfaceContainerLowest = p.surface, surfaceContainerLow = p.surface,
-            surfaceContainer = p.surface, surfaceContainerHigh = p.surface,
-            surfaceContainerHighest = p.raised, surfaceBright = p.surface, surfaceDim = p.raised,
-            inverseSurface = p.ink, inverseOnSurface = p.background, inversePrimary = p.onAccent,
-        )
-    }
+    val neutralScheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = p.accent, onPrimary = p.onAccent,
+        primaryContainer = p.raised, onPrimaryContainer = p.ink,
+        secondary = p.muted, onSecondary = p.onAccent,
+        secondaryContainer = p.raised, onSecondaryContainer = p.ink,
+        tertiary = p.muted, onTertiary = p.onAccent,
+        background = p.background, onBackground = p.ink,
+        surface = p.background, onSurface = p.ink,
+        surfaceVariant = p.raised, onSurfaceVariant = p.muted,
+        surfaceTint = Color.Transparent,
+        outline = p.faint, outlineVariant = p.line,
+        error = p.danger, onError = p.onAccent,
+        surfaceContainerLowest = if (dark) p.background else p.surface, surfaceContainerLow = p.surface,
+        surfaceContainer = p.surface, surfaceContainerHigh = if (dark) Color(0xFF1B1B1B) else p.surface,
+        surfaceContainerHighest = p.raised,
+        surfaceBright = if (dark) p.raised else p.surface, surfaceDim = if (dark) p.background else p.raised,
+        inverseSurface = p.ink, inverseOnSurface = p.background, inversePrimary = p.onAccent,
+    )
     val scheme = if (materialYou && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         if (dark) dynamicDarkColorScheme(LocalContext.current) else dynamicLightColorScheme(LocalContext.current)
     } else neutralScheme

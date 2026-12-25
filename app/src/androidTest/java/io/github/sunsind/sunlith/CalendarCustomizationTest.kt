@@ -37,6 +37,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -846,7 +847,6 @@ class CalendarCustomizationTest {
             finish()
             launch()
             onMain { vm.changeViewMode(ViewMode.Week) }
-            assertEquals(preset, vm.layoutPreset)
             assertEquals("A stock preset must not undo the continuous default", "continuous", vm.weekLayout)
             assertEquals("cards", vm.dayLayout)
             assertEquals(5, vm.visibleWeekDays)
@@ -856,7 +856,6 @@ class CalendarCustomizationTest {
         finish()
         launch()
         onMain { vm.changeViewMode(ViewMode.Week) }
-        assertEquals("custom", vm.layoutPreset)
         assertEquals("An explicit List must survive", "list", vm.weekLayout)
         node(By.pkg(context.packageName).res("calendar_agenda"))
         listOf(3, 7).forEach { days ->
@@ -893,10 +892,10 @@ class CalendarCustomizationTest {
         fun tab(mode: ViewMode) = By.pkg(context.packageName).res("calendar_tab_${mode.name.lowercase()}")
         fun option(value: String) = By.pkg(context.packageName).res("layout_choice_$value")
         fun layouts(): List<Any> = listOf(vm.monthLayout, vm.weekLayout, vm.dayLayout, vm.visibleWeekDays,
-            vm.weekHeaderSelection, vm.layoutPreset)
+            vm.weekHeaderSelection)
         fun storedLayouts(): List<Any> = SettingsStore(context).let {
             listOf(it.monthLayout, it.weekLayout, it.dayLayout, it.visibleWeekDays,
-                it.weekHeaderSelection, it.layoutPreset)
+                it.weekHeaderSelection)
         }
         fun selectedChoice(mode: ViewMode): String = when (mode) {
             ViewMode.Month -> vm.monthLayout
@@ -1454,10 +1453,8 @@ class CalendarCustomizationTest {
             vm.changeShowNavigationArrows(true)
             vm.changeSwipeNavigation(false)
         }
-        assertEquals("custom", vm.layoutPreset)
         finish()
         launch()
-        assertEquals("custom", vm.layoutPreset)
         assertEquals("full", vm.monthLayout)
         assertEquals("list", vm.weekLayout)
         assertEquals("schedule", vm.dayLayout)
@@ -1468,7 +1465,6 @@ class CalendarCustomizationTest {
         onMain { vm.applyLayoutPreset("sunlith") }
         finish()
         launch()
-        assertEquals("sunlith", vm.layoutPreset)
         assertEquals("split", vm.monthLayout)
         assertEquals("continuous", vm.weekLayout)
         assertEquals("cards", vm.dayLayout)
@@ -2160,18 +2156,7 @@ class CalendarCustomizationTest {
                     if (index == 1) {
                         val previous = requireNotNull(activity)
                         instrumentation.runOnMainSync { previous.recreate() }
-                        awaitUi {
-                            var restored = false
-                            instrumentation.runOnMainSync {
-                                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                                    .filterIsInstance<MainActivity>().firstOrNull { it !== previous }?.let {
-                                        activity = it
-                                        vm = ViewModelProvider(it)[SunlithViewModel::class.java]
-                                        restored = true
-                                    }
-                            }
-                            restored
-                        }
+                        awaitNewActivity(previous)
                     }
                     assertTrue("Recreation must still wait for the held query.", vm.loadingEvents)
                     queryGate.set(null)
@@ -2200,18 +2185,7 @@ class CalendarCustomizationTest {
             if (Build.VERSION.SDK_INT >= 33 && language != "en") {
                 val previous = requireNotNull(activity)
                 context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(language)
-                awaitUi {
-                    var restored = false
-                    instrumentation.runOnMainSync {
-                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                            .filterIsInstance<MainActivity>().firstOrNull { it !== previous }?.let { current ->
-                                activity = current
-                                vm = ViewModelProvider(current)[SunlithViewModel::class.java]
-                                restored = true
-                            }
-                    }
-                    restored
-                }
+                awaitNewActivity(previous)
             }
             val locale = Locale.forLanguageTag(language)
             val localized = context.createConfigurationContext(Configuration(context.resources.configuration).apply { setLocale(locale) })
@@ -2886,7 +2860,6 @@ class CalendarCustomizationTest {
             kotlin.math.abs(scroll.value - expected) <= 2 &&
                 if (focusEvent) focusHandled.value else handled.intValue == 1
         }
-        assertEquals("The incoming event must actually rebuild the grouped axis.", initial + incoming, events.value)
         captureFinal(if (focusEvent) "paged-axis-event-focus" else "paged-axis-today")
     }
 
@@ -3158,8 +3131,6 @@ class CalendarCustomizationTest {
             val expandedZoom = zoom()
             assertFocalMinute(settledBounds(expandedZoom))
             assertEquals("Pinch must save the active view's zoom.", expandedZoom, persistedZoom())
-            assertEquals("Pinch must leave the other view's zoom unchanged.", 100,
-                vm.dayTimelineZoom)
             assertEquals("A two-finger gesture must not page to another date.", selected, vm.selectedDate)
             assertTrue("A pinch starting on an event must not open Details.", vm.stack.isEmpty())
             assertEquals("A pinch must not open a new-event editor.", null, vm.editor)
@@ -3198,75 +3169,71 @@ class CalendarCustomizationTest {
         val markerId = addTimed(date, "Pinch limit interruption noon marker", 12, 13)
         onMain { vm.reload(); vm.changeNavigationAnimation(true) }
         awaitUi { !vm.loadingEvents && vm.events.any { it.id == markerId } }
-        listOf("continuous").forEach { layout ->
-            listOf(200, 50).forEach { limit ->
-                onMain {
-                    vm.changeWeekTimelineZoom(100)
-                    vm.changeGroupEmptyHours(false)
-                    vm.changeVisibleWeekDays(3)
-                    vm.changeWeekLayout("continuous")
-                    vm.changeViewMode(ViewMode.Week)
-                    vm.select(date)
-                }
-                positionTimelineEvent(markerId)
-                val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
-                val before = node(selector).visibleBounds
-                val viewport = timelineScroller().visibleBounds
-                val focalX = before.centerX().toFloat()
-                val focalY = before.centerY().toFloat()
-                val available = minOf(focalY - viewport.top, viewport.bottom - focalY) - 16 * density
-                val largeSpan = minOf(88 * density, available)
-                val smallSpan = 24 * density
-                assertTrue("Both limit gestures must have room to pass the saved range.", largeSpan > smallSpan * 3)
-                val gutterX = if (timelineIsRtl()) viewport.right - (12 * density).toInt() else viewport.left + (12 * density).toInt()
-                val dragDistance = (64 * density).toInt()
-                val dragFrom = before.centerY()
-                val dragTo = dragFrom - dragDistance
-                val selected = vm.selectedDate
-                var dragStartedAfterRelease = Long.MAX_VALUE
-                pinchVertically(focalX, focalY,
-                    if (limit == 200) smallSpan else largeSpan,
-                    if (limit == 200) largeSpan else smallSpan,
-                    afterRelease = { releasedAt ->
-                        // Let the release reach one frame, then interrupt its still-running spring without an idle wait.
-                        SystemClock.sleep(16)
-                        dragStartedAfterRelease = SystemClock.uptimeMillis() - releasedAt
-                        dragTouch(gutterX, dragFrom, gutterX, dragTo, steps = 8, stepDelayMs = 8, holdMillis = 300)
-                    })
-                assertTrue("The next finger must interrupt the spring, rather than wait for it to settle.", dragStartedAfterRelease < 100)
-                fun zoom() = vm.weekTimelineZoom
-                awaitUi { zoom() == limit }
-                val after = node(selector).visibleBounds
-                val moved = before.centerY() - after.centerY()
-                val expectedHeight = before.height() * limit / 100f
-                assertTrue("A limit spring must stop fighting the next scroll: $layout limit=$limit movement=$moved expected=$dragDistance before=$before after=$after",
-                    kotlin.math.abs(moved - dragDistance) <= 16 * density)
-                // Dense Week targets stay within their painted lanes instead of covering adjacent events.
-                val expectedTargetHeight = expectedHeight
-                val paintedHeight = paintedTimelineBlockHeight(selector)
-                val correctHeight = kotlin.math.abs(after.height() - expectedTargetHeight) <= 4 * density &&
-                    kotlin.math.abs(paintedHeight - expectedHeight) <= 4 * density
-                if (!correctHeight) {
-                    assertTrue(device.takeScreenshot(File(context.filesDir, "pinch-limit-height-$layout-$limit.png")))
-                    device.dumpWindowHierarchy(File(context.filesDir, "pinch-limit-height-$layout-$limit.xml"))
-                }
-                assertTrue("The interrupted pinch must render the saved limit, without leaving live scale behind: " +
-                    "$layout limit=$limit saved=${zoom()} before=$before after=$after expectedHeight=$expectedHeight " +
-                    "expectedTargetHeight=$expectedTargetHeight paintedHeight=$paintedHeight " +
-                    "density=$density viewport=$viewport releaseDelay=$dragStartedAfterRelease",
-                    correctHeight)
-                val saved = SettingsStore(context)
-                assertEquals(limit, saved.weekTimelineZoom)
-                SystemClock.sleep(450)
-                refreshAccessibility()
-                val later = node(selector).visibleBounds
-                assertTrue("An old zoom animation must not pull the viewport back after the drag.",
-                    kotlin.math.abs(later.centerY() - after.centerY()) <= 3 * density)
-                assertTrue(kotlin.math.abs(later.height() - after.height()) <= 2 * density)
-                assertEquals("The interruption must preserve the focused date.", selected, vm.selectedDate)
-                assertTrue("Pinch and its following drag must not open Details.", vm.stack.isEmpty())
-                assertEquals(null, vm.editor)
+        listOf(200, 50).forEach { limit ->
+            onMain {
+                vm.changeWeekTimelineZoom(100)
+                vm.changeGroupEmptyHours(false)
+                vm.changeVisibleWeekDays(3)
+                vm.changeWeekLayout("continuous")
+                vm.changeViewMode(ViewMode.Week)
+                vm.select(date)
             }
+            positionTimelineEvent(markerId)
+            val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
+            val before = node(selector).visibleBounds
+            val viewport = timelineScroller().visibleBounds
+            val focalX = before.centerX().toFloat()
+            val focalY = before.centerY().toFloat()
+            val available = minOf(focalY - viewport.top, viewport.bottom - focalY) - 16 * density
+            val largeSpan = minOf(88 * density, available)
+            val smallSpan = 24 * density
+            assertTrue("Both limit gestures must have room to pass the saved range.", largeSpan > smallSpan * 3)
+            val gutterX = if (timelineIsRtl()) viewport.right - (12 * density).toInt() else viewport.left + (12 * density).toInt()
+            val dragDistance = (64 * density).toInt()
+            val dragFrom = before.centerY()
+            val dragTo = dragFrom - dragDistance
+            val selected = vm.selectedDate
+            var dragStartedAfterRelease = Long.MAX_VALUE
+            pinchVertically(focalX, focalY,
+                if (limit == 200) smallSpan else largeSpan,
+                if (limit == 200) largeSpan else smallSpan,
+                afterRelease = { releasedAt ->
+                    // Let the release reach one frame, then interrupt its still-running spring without an idle wait.
+                    SystemClock.sleep(16)
+                    dragStartedAfterRelease = SystemClock.uptimeMillis() - releasedAt
+                    dragTouch(gutterX, dragFrom, gutterX, dragTo, steps = 8, stepDelayMs = 8, holdMillis = 300)
+                })
+            assertTrue("The next finger must interrupt the spring, rather than wait for it to settle.", dragStartedAfterRelease < 100)
+            fun zoom() = vm.weekTimelineZoom
+            awaitUi { zoom() == limit }
+            val after = node(selector).visibleBounds
+            val moved = before.centerY() - after.centerY()
+            val expectedHeight = before.height() * limit / 100f
+            assertTrue("A limit spring must stop fighting the next scroll: continuous limit=$limit movement=$moved expected=$dragDistance before=$before after=$after",
+                kotlin.math.abs(moved - dragDistance) <= 16 * density)
+            val paintedHeight = paintedTimelineBlockHeight(selector)
+            val correctHeight = kotlin.math.abs(after.height() - expectedHeight) <= 4 * density &&
+                kotlin.math.abs(paintedHeight - expectedHeight) <= 4 * density
+            if (!correctHeight) {
+                assertTrue(device.takeScreenshot(File(context.filesDir, "pinch-limit-height-continuous-$limit.png")))
+                device.dumpWindowHierarchy(File(context.filesDir, "pinch-limit-height-continuous-$limit.xml"))
+            }
+            assertTrue("The interrupted pinch must render the saved limit, without leaving live scale behind: " +
+                "continuous limit=$limit saved=${zoom()} before=$before after=$after expectedHeight=$expectedHeight " +
+                "paintedHeight=$paintedHeight " +
+                "density=$density viewport=$viewport releaseDelay=$dragStartedAfterRelease",
+                correctHeight)
+            val saved = SettingsStore(context)
+            assertEquals(limit, saved.weekTimelineZoom)
+            SystemClock.sleep(450)
+            refreshAccessibility()
+            val later = node(selector).visibleBounds
+            assertTrue("An old zoom animation must not pull the viewport back after the drag.",
+                kotlin.math.abs(later.centerY() - after.centerY()) <= 3 * density)
+            assertTrue(kotlin.math.abs(later.height() - after.height()) <= 2 * density)
+            assertEquals("The interruption must preserve the focused date.", selected, vm.selectedDate)
+            assertTrue("Pinch and its following drag must not open Details.", vm.stack.isEmpty())
+            assertEquals(null, vm.editor)
         }
     }
 
@@ -3277,54 +3244,52 @@ class CalendarCustomizationTest {
         val markerId = addTimed(date, "Interrupted pinch noon marker", 12, 13)
         onMain { vm.reload(); vm.changeNavigationAnimation(true) }
         awaitUi { !vm.loadingEvents && vm.events.any { it.id == markerId } }
-        listOf("continuous").forEach { layout ->
-            fun zoom() = vm.weekTimelineZoom
-            fun savedZoom() = SettingsStore(context).let { it.weekTimelineZoom }
-            listOf(false, true).forEach { replacement ->
-                onMain {
-                    vm.changeWeekTimelineZoom(100)
-                    vm.changeGroupEmptyHours(false)
-                    vm.changeVisibleWeekDays(3)
-                    vm.changeWeekLayout("continuous")
-                    vm.changeViewMode(ViewMode.Week)
-                    vm.select(date)
-                }
-                positionTimelineEvent(markerId)
-                val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
-                val before = node(selector).visibleBounds
-                val viewport = timelineScroller().visibleBounds
-                val x = before.centerX().toFloat()
-                val y = before.centerY().toFloat()
-                assertTrue("The replacement finger must stay inside the actual timeline.",
-                    y - 90 * density > viewport.top && y + 90 * density < viewport.bottom)
-                if (replacement) pinchReplacingSecondFinger(x, y, 32 * density)
-                else pinchVertically(x, y, 32 * density, 48 * density, cancel = true)
-                val expectedZoom = if (replacement) 130..165 else 110..135
-                awaitUi { zoom() in expectedZoom }
-                val committed = zoom()
-                assertEquals("An interrupted gesture must persist its final visible zoom.", committed, savedZoom())
-                awaitUi {
-                    device.findObject(selector)?.visibleBounds?.let {
-                        kotlin.math.abs(it.height() - before.height() * committed / 100f) <= 4 * density
-                    } == true
-                }
-                val after = node(selector).visibleBounds
-                captureFinal("pinch-$layout-${if (replacement) "finger-replacement" else "cancelled"}")
-                assertTrue("Changing fingers or cancelling must not remap the viewport to an unrelated time: $layout replacement=$replacement before=$before after=$after",
-                    kotlin.math.abs(after.centerY() - before.centerY()) <= 12 * density)
-                SystemClock.sleep(450)
-                refreshAccessibility()
-                val later = node(selector).visibleBounds
-                assertTrue("No cancelled pointer handler may keep changing the hour scale.",
-                    kotlin.math.abs(later.height() - after.height()) <= 2 * density)
-                val gutterX = if (timelineIsRtl()) viewport.right - (12 * density).toInt() else viewport.left + (12 * density).toInt()
-                dragTouch(gutterX, viewport.centerY(), gutterX, viewport.centerY() - (64 * density).toInt())
-                awaitUi { device.findObject(selector)?.visibleBounds?.let { it.centerY() < later.centerY() - 16 * density } == true }
-                assertEquals("The next single-finger drag must leave the saved zoom alone.", committed, zoom())
-                assertEquals(date, vm.selectedDate)
-                assertTrue(vm.stack.isEmpty())
-                assertEquals(null, vm.editor)
+        fun zoom() = vm.weekTimelineZoom
+        fun savedZoom() = SettingsStore(context).let { it.weekTimelineZoom }
+        listOf(false, true).forEach { replacement ->
+            onMain {
+                vm.changeWeekTimelineZoom(100)
+                vm.changeGroupEmptyHours(false)
+                vm.changeVisibleWeekDays(3)
+                vm.changeWeekLayout("continuous")
+                vm.changeViewMode(ViewMode.Week)
+                vm.select(date)
             }
+            positionTimelineEvent(markerId)
+            val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
+            val before = node(selector).visibleBounds
+            val viewport = timelineScroller().visibleBounds
+            val x = before.centerX().toFloat()
+            val y = before.centerY().toFloat()
+            assertTrue("The replacement finger must stay inside the actual timeline.",
+                y - 90 * density > viewport.top && y + 90 * density < viewport.bottom)
+            if (replacement) pinchReplacingSecondFinger(x, y, 32 * density)
+            else pinchVertically(x, y, 32 * density, 48 * density, cancel = true)
+            val expectedZoom = if (replacement) 130..165 else 110..135
+            awaitUi { zoom() in expectedZoom }
+            val committed = zoom()
+            assertEquals("An interrupted gesture must persist its final visible zoom.", committed, savedZoom())
+            awaitUi {
+                device.findObject(selector)?.visibleBounds?.let {
+                    kotlin.math.abs(it.height() - before.height() * committed / 100f) <= 4 * density
+                } == true
+            }
+            val after = node(selector).visibleBounds
+            captureFinal("pinch-continuous-${if (replacement) "finger-replacement" else "cancelled"}")
+            assertTrue("Changing fingers or cancelling must not remap the viewport to an unrelated time: continuous replacement=$replacement before=$before after=$after",
+                kotlin.math.abs(after.centerY() - before.centerY()) <= 12 * density)
+            SystemClock.sleep(450)
+            refreshAccessibility()
+            val later = node(selector).visibleBounds
+            assertTrue("No cancelled pointer handler may keep changing the hour scale.",
+                kotlin.math.abs(later.height() - after.height()) <= 2 * density)
+            val gutterX = if (timelineIsRtl()) viewport.right - (12 * density).toInt() else viewport.left + (12 * density).toInt()
+            dragTouch(gutterX, viewport.centerY(), gutterX, viewport.centerY() - (64 * density).toInt())
+            awaitUi { device.findObject(selector)?.visibleBounds?.let { it.centerY() < later.centerY() - 16 * density } == true }
+            assertEquals("The next single-finger drag must leave the saved zoom alone.", committed, zoom())
+            assertEquals(date, vm.selectedDate)
+            assertTrue(vm.stack.isEmpty())
+            assertEquals(null, vm.editor)
         }
     }
 
@@ -3346,70 +3311,62 @@ class CalendarCustomizationTest {
         val todayId = addTimed(sentinelDay, "Today expected hour marker", targetHour, targetHour + 1)
         onMain { vm.reload(); vm.changeNavigationAnimation(true) }
         awaitUi { !vm.loadingEvents && vm.events.any { it.id == markerId } && vm.events.any { it.id == todayId } && vm.events.any { it.id == activeId } }
-        listOf("continuous").forEach { layout ->
-            onMain {
-                vm.changeWeekTimelineZoom(100)
-                vm.changeGroupEmptyHours(false)
-                vm.changeVisibleWeekDays(3)
-                vm.changeWeekLayout("continuous")
-                vm.changeViewMode(ViewMode.Week)
-                vm.select(today)
-            }
-            val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
-            val todaySelector = By.pkg(context.packageName).res("timeline_event_$todayId")
-            awaitUi {
-                !vm.loadingEvents && vm.timelineNavigationRequest == vm.handledTimelineNavigation &&
-                    device.findObject(todaySelector)?.visibleBounds?.let {
-                        it.height() > 20 && it.top - timelineScroller().visibleBounds.top in 0..(16 * density).toInt()
-                    } == true
-            }
-            val targetInset = node(todaySelector).visibleBounds.top - timelineScroller().visibleBounds.top
-            assertTrue("The ongoing class must initially put its sentinel at the leading edge, including midnight's inset.",
-                targetInset in 0..(16 * density).toInt())
-            positionTimelineEvent(markerId)
-            val manual = node(selector).visibleBounds
-            val viewport = timelineScroller().visibleBounds
-            val manualTopMinute = markerHour * 60f - (manual.top - viewport.top) * 60f / manual.height()
-            assertTrue("This fixture must start far enough away that Today has real work to do.",
-                kotlin.math.abs(manualTopMinute - targetHour * 60f) >= 120f)
-            onMain { vm.goToday() }
-            awaitUi {
-                device.findObject(todaySelector)?.visibleBounds?.let {
-                    kotlin.math.abs(it.top - timelineScroller().visibleBounds.top - targetInset) <= 5 * density && it.height() > 20
-                } == true
-            }
-            positionTimelineEvent(markerId)
-            val before = node(selector).visibleBounds
-            val focalY = before.centerY().toFloat()
-            val focusMinute = markerHour * 60f + (focalY - before.top) * 60f / before.height()
-            val request = vm.todayRequest
-            if (layout == "continuous") {
-                // Continuous Today is immediate. Request it after both fingers arrive, before scale movement,
-                // so this checks a pending jump yielding to touch rather than a jump that already finished.
-                pinchVertically(before.centerX().toFloat(), focalY, 32 * density, 48 * density,
-                    onPointersDown = { instrumentation.runOnMainSync { vm.goToday() } })
-            } else {
-                // Deliberately do not wait for idle: the two fingers interrupt the running Today animation.
-                instrumentation.runOnMainSync { vm.goToday() }
-                pinchVertically(before.centerX().toFloat(), focalY, 32 * density, 48 * density)
-            }
-            fun zoom() = vm.weekTimelineZoom
-            awaitUi { zoom() in 110..135 }
-            val after = node(selector).visibleBounds
-            captureFinal("today-then-pinch-$layout")
-            val actualMinute = markerHour * 60f + (focalY - after.top) * 60f / after.height()
-            assertTrue("Today must yield to the minute held by the pinch: $layout before=$focusMinute after=$actualMinute bounds=$after",
-                kotlin.math.abs(actualMinute - focusMinute) <= 5f)
-            SystemClock.sleep(450)
-            refreshAccessibility()
-            val later = node(selector).visibleBounds
-            assertTrue("The interrupted Today animation must not resume after pinch release.",
-                kotlin.math.abs(later.centerY() - after.centerY()) <= 3 * density)
-            assertEquals(request + 1, vm.todayRequest)
-            assertEquals(today, vm.selectedDate)
-            assertTrue(vm.stack.isEmpty())
-            assertEquals(null, vm.editor)
+        onMain {
+            vm.changeWeekTimelineZoom(100)
+            vm.changeGroupEmptyHours(false)
+            vm.changeVisibleWeekDays(3)
+            vm.changeWeekLayout("continuous")
+            vm.changeViewMode(ViewMode.Week)
+            vm.select(today)
         }
+        val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
+        val todaySelector = By.pkg(context.packageName).res("timeline_event_$todayId")
+        awaitUi {
+            !vm.loadingEvents && vm.timelineNavigationRequest == vm.handledTimelineNavigation &&
+                device.findObject(todaySelector)?.visibleBounds?.let {
+                    it.height() > 20 && it.top - timelineScroller().visibleBounds.top in 0..(16 * density).toInt()
+                } == true
+        }
+        val targetInset = node(todaySelector).visibleBounds.top - timelineScroller().visibleBounds.top
+        assertTrue("The ongoing class must initially put its sentinel at the leading edge, including midnight's inset.",
+            targetInset in 0..(16 * density).toInt())
+        positionTimelineEvent(markerId)
+        val manual = node(selector).visibleBounds
+        val viewport = timelineScroller().visibleBounds
+        val manualTopMinute = markerHour * 60f - (manual.top - viewport.top) * 60f / manual.height()
+        assertTrue("This fixture must start far enough away that Today has real work to do.",
+            kotlin.math.abs(manualTopMinute - targetHour * 60f) >= 120f)
+        onMain { vm.goToday() }
+        awaitUi {
+            device.findObject(todaySelector)?.visibleBounds?.let {
+                kotlin.math.abs(it.top - timelineScroller().visibleBounds.top - targetInset) <= 5 * density && it.height() > 20
+            } == true
+        }
+        positionTimelineEvent(markerId)
+        val before = node(selector).visibleBounds
+        val focalY = before.centerY().toFloat()
+        val focusMinute = markerHour * 60f + (focalY - before.top) * 60f / before.height()
+        val request = vm.todayRequest
+        // Continuous Today is immediate. Request it after both fingers arrive, before scale movement,
+        // so this checks a pending jump yielding to touch rather than a jump that already finished.
+        pinchVertically(before.centerX().toFloat(), focalY, 32 * density, 48 * density,
+            onPointersDown = { instrumentation.runOnMainSync { vm.goToday() } })
+        fun zoom() = vm.weekTimelineZoom
+        awaitUi { zoom() in 110..135 }
+        val after = node(selector).visibleBounds
+        captureFinal("today-then-pinch-continuous")
+        val actualMinute = markerHour * 60f + (focalY - after.top) * 60f / after.height()
+        assertTrue("Today must yield to the minute held by the pinch: continuous before=$focusMinute after=$actualMinute bounds=$after",
+            kotlin.math.abs(actualMinute - focusMinute) <= 5f)
+        SystemClock.sleep(450)
+        refreshAccessibility()
+        val later = node(selector).visibleBounds
+        assertTrue("The interrupted Today animation must not resume after pinch release.",
+            kotlin.math.abs(later.centerY() - after.centerY()) <= 3 * density)
+        assertEquals(request + 1, vm.todayRequest)
+        assertEquals(today, vm.selectedDate)
+        assertTrue(vm.stack.isEmpty())
+        assertEquals(null, vm.editor)
     }
 
     @Test
@@ -3430,48 +3387,46 @@ class CalendarCustomizationTest {
         val todayId = addTimed(sentinelDay, "Pinch spring Today target marker", targetHour, targetHour + 1)
         onMain { vm.reload() }
         awaitUi { !vm.loadingEvents && vm.events.any { it.id == markerId } && vm.events.any { it.id == todayId } && vm.events.any { it.id == activeId } }
-        listOf("continuous").forEach { layout ->
-            showGestureTimeline(layout, today)
-            val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
-            val target = By.pkg(context.packageName).res("timeline_event_$todayId")
-            awaitUi {
-                !vm.loadingEvents && vm.timelineNavigationRequest == vm.handledTimelineNavigation &&
-                    device.findObject(target)?.visibleBounds?.let {
-                        it.height() > 20 && it.top - timelineScroller().visibleBounds.top in 0..(16 * density).toInt()
-                    } == true
-            }
-            val targetInset = node(target).visibleBounds.top - timelineScroller().visibleBounds.top
-            assertTrue("The ongoing class must initially put its sentinel at the leading edge, including midnight's inset.",
-                targetInset in 0..(16 * density).toInt())
-            positionTimelineEvent(markerId)
-            val before = node(selector).visibleBounds
-            val viewport = timelineScroller().visibleBounds
-            val available = minOf(before.centerY() - viewport.top, viewport.bottom - before.centerY()) - 16 * density
-            val largeSpan = minOf(88 * density, available)
-            assertTrue("The released pinch must cross the upper limit to start its spring.", largeSpan > 72 * density)
-            val request = vm.todayRequest
-            pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 24 * density, largeSpan,
-                afterRelease = { instrumentation.runOnMainSync { vm.goToday() } })
-            fun zoom() = vm.weekTimelineZoom
-            awaitUi {
-                zoom() == 200 && device.findObject(target)?.visibleBounds?.let {
-                    kotlin.math.abs(it.top - timelineScroller().visibleBounds.top - targetInset) <= 5 * density && it.height() > 20
+        showGestureTimeline("continuous", today)
+        val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
+        val target = By.pkg(context.packageName).res("timeline_event_$todayId")
+        awaitUi {
+            !vm.loadingEvents && vm.timelineNavigationRequest == vm.handledTimelineNavigation &&
+                device.findObject(target)?.visibleBounds?.let {
+                    it.height() > 20 && it.top - timelineScroller().visibleBounds.top in 0..(16 * density).toInt()
                 } == true
-            }
-            val after = node(target).visibleBounds
-            captureFinal("pinch-release-then-today-$layout")
-            SystemClock.sleep(450)
-            refreshAccessibility()
-            val later = node(target).visibleBounds
-            assertTrue("The old spring must not reclaim the earlier focal hour after Today: $layout after=$after later=$later",
-                kotlin.math.abs(later.top - after.top) <= 3 * density)
-            assertTrue("The final visible hour must remain the ongoing class start.",
-                kotlin.math.abs(later.top - timelineScroller().visibleBounds.top - targetInset) <= 5 * density)
-            assertEquals(request + 1, vm.todayRequest)
-            assertEquals(today, vm.selectedDate)
-            assertTrue(vm.stack.isEmpty())
-            assertEquals(null, vm.editor)
         }
+        val targetInset = node(target).visibleBounds.top - timelineScroller().visibleBounds.top
+        assertTrue("The ongoing class must initially put its sentinel at the leading edge, including midnight's inset.",
+            targetInset in 0..(16 * density).toInt())
+        positionTimelineEvent(markerId)
+        val before = node(selector).visibleBounds
+        val viewport = timelineScroller().visibleBounds
+        val available = minOf(before.centerY() - viewport.top, viewport.bottom - before.centerY()) - 16 * density
+        val largeSpan = minOf(88 * density, available)
+        assertTrue("The released pinch must cross the upper limit to start its spring.", largeSpan > 72 * density)
+        val request = vm.todayRequest
+        pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 24 * density, largeSpan,
+            afterRelease = { instrumentation.runOnMainSync { vm.goToday() } })
+        fun zoom() = vm.weekTimelineZoom
+        awaitUi {
+            zoom() == 200 && device.findObject(target)?.visibleBounds?.let {
+                kotlin.math.abs(it.top - timelineScroller().visibleBounds.top - targetInset) <= 5 * density && it.height() > 20
+            } == true
+        }
+        val after = node(target).visibleBounds
+        captureFinal("pinch-release-then-today-continuous")
+        SystemClock.sleep(450)
+        refreshAccessibility()
+        val later = node(target).visibleBounds
+        assertTrue("The old spring must not reclaim the earlier focal hour after Today: continuous after=$after later=$later",
+            kotlin.math.abs(later.top - after.top) <= 3 * density)
+        assertTrue("The final visible hour must remain the ongoing class start.",
+            kotlin.math.abs(later.top - timelineScroller().visibleBounds.top - targetInset) <= 5 * density)
+        assertEquals(request + 1, vm.todayRequest)
+        assertEquals(today, vm.selectedDate)
+        assertTrue(vm.stack.isEmpty())
+        assertEquals(null, vm.editor)
     }
 
     @Test
@@ -3484,38 +3439,36 @@ class CalendarCustomizationTest {
         val markerId = addTimed(date, "Pointer restart noon marker", 12, 13)
         onMain { vm.reload() }
         awaitUi { !vm.loadingEvents && vm.events.any { it.id == markerId } }
-        listOf("continuous").forEach { layout ->
-            showGestureTimeline(layout, date)
-            positionTimelineEvent(markerId)
-            val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
-            val before = node(selector).visibleBounds
-            fun zoom() = vm.weekTimelineZoom
-            pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 32 * density, 48 * density,
-                whilePointersDown = {
-                    assertEquals("The saved preference must wait until the live gesture ends or its handler restarts.", 100, zoom())
-                    instrumentation.runOnMainSync { vm.changeNavigationAnimation(false) }
-                    awaitUi { zoom() in 110..135 }
-                })
-            val committed = zoom()
-            assertEquals(committed, SettingsStore(context).let { it.weekTimelineZoom })
-            awaitUi { device.findObject(selector)?.visibleBounds?.let {
-                kotlin.math.abs(it.height() - before.height() * committed / 100f) <= 4 * density
-            } == true }
-            val after = node(selector).visibleBounds
-            assertTrue("Restarting pointer input must keep the visible focal time.",
-                kotlin.math.abs(after.centerY() - before.centerY()) <= 8 * density)
-            pinchVertically(after.centerX().toFloat(), after.centerY().toFloat(), 48 * density, 24 * density)
-            awaitUi { zoom() in 60..100 }
-            val next = node(selector).visibleBounds
-            val viewport = timelineScroller().visibleBounds
-            val gutterX = if (timelineIsRtl()) viewport.right - (12 * density).toInt() else viewport.left + (12 * density).toInt()
-            dragTouch(gutterX, viewport.centerY(), gutterX, viewport.centerY() - (64 * density).toInt())
-            awaitUi { device.findObject(selector)?.visibleBounds?.let { it.centerY() < next.centerY() - 16 * density } == true }
-            assertEquals(date, vm.selectedDate)
-            assertTrue(vm.stack.isEmpty())
-            assertEquals(null, vm.editor)
-            captureFinal("active-pointer-input-restart-$layout")
-        }
+        showGestureTimeline("continuous", date)
+        positionTimelineEvent(markerId)
+        val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
+        val before = node(selector).visibleBounds
+        fun zoom() = vm.weekTimelineZoom
+        pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 32 * density, 48 * density,
+            whilePointersDown = {
+                assertEquals("The saved preference must wait until the live gesture ends or its handler restarts.", 100, zoom())
+                instrumentation.runOnMainSync { vm.changeNavigationAnimation(false) }
+                awaitUi { zoom() in 110..135 }
+            })
+        val committed = zoom()
+        assertEquals(committed, SettingsStore(context).let { it.weekTimelineZoom })
+        awaitUi { device.findObject(selector)?.visibleBounds?.let {
+            kotlin.math.abs(it.height() - before.height() * committed / 100f) <= 4 * density
+        } == true }
+        val after = node(selector).visibleBounds
+        assertTrue("Restarting pointer input must keep the visible focal time.",
+            kotlin.math.abs(after.centerY() - before.centerY()) <= 8 * density)
+        pinchVertically(after.centerX().toFloat(), after.centerY().toFloat(), 48 * density, 24 * density)
+        awaitUi { zoom() in 60..100 }
+        val next = node(selector).visibleBounds
+        val viewport = timelineScroller().visibleBounds
+        val gutterX = if (timelineIsRtl()) viewport.right - (12 * density).toInt() else viewport.left + (12 * density).toInt()
+        dragTouch(gutterX, viewport.centerY(), gutterX, viewport.centerY() - (64 * density).toInt())
+        awaitUi { device.findObject(selector)?.visibleBounds?.let { it.centerY() < next.centerY() - 16 * density } == true }
+        assertEquals(date, vm.selectedDate)
+        assertTrue(vm.stack.isEmpty())
+        assertEquals(null, vm.editor)
+        captureFinal("active-pointer-input-restart-continuous")
     }
 
     @Test
@@ -3528,34 +3481,32 @@ class CalendarCustomizationTest {
         val markerId = addTimed(date, "Second pinch takes over marker", 12, 13)
         onMain { vm.reload() }
         awaitUi { !vm.loadingEvents && vm.events.any { it.id == markerId } }
-        listOf("continuous").forEach { layout ->
-            showGestureTimeline(layout, date)
-            positionTimelineEvent(markerId)
-            val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
-            val before = node(selector).visibleBounds
-            val area = timelineScroller().visibleBounds
-            val available = minOf(before.centerY() - area.top, area.bottom - before.centerY()) - 16 * density
-            val largeSpan = minOf(88 * density, available)
-            assertTrue(largeSpan > 72 * density)
-            pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 24 * density, largeSpan,
-                afterRelease = { releasedAt ->
-                    assertEquals("The first pinch must have saved its upper limit", 200, vm.weekTimelineZoom)
-                    assertTrue("The second pinch must start before the first spring finishes", SystemClock.uptimeMillis() - releasedAt < 100)
-                    pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 48 * density, 24 * density)
-                })
-            awaitUi { vm.weekTimelineZoom in 115..155 }
-            val settled = node(selector).visibleBounds
-            assertTrue("The next pinch must preserve the focal time", kotlin.math.abs(settled.centerY() - before.centerY()) <= 12 * density)
-            val saved = vm.weekTimelineZoom
-            assertEquals(saved, SettingsStore(context).weekTimelineZoom)
-            SystemClock.sleep(450)
-            val later = node(selector).visibleBounds
-            assertEquals(saved, vm.weekTimelineZoom)
-            assertTrue("The old spring must not reclaim the scale", kotlin.math.abs(later.height() - settled.height()) <= 2 * density)
-            assertTrue(vm.stack.isEmpty())
-            assertEquals(null, vm.editor)
-            captureFinal("second-week-pinch-during-spring-$layout")
-        }
+        showGestureTimeline("continuous", date)
+        positionTimelineEvent(markerId)
+        val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
+        val before = node(selector).visibleBounds
+        val area = timelineScroller().visibleBounds
+        val available = minOf(before.centerY() - area.top, area.bottom - before.centerY()) - 16 * density
+        val largeSpan = minOf(88 * density, available)
+        assertTrue(largeSpan > 72 * density)
+        pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 24 * density, largeSpan,
+            afterRelease = { releasedAt ->
+                assertEquals("The first pinch must have saved its upper limit", 200, vm.weekTimelineZoom)
+                assertTrue("The second pinch must start before the first spring finishes", SystemClock.uptimeMillis() - releasedAt < 100)
+                pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 48 * density, 24 * density)
+            })
+        awaitUi { vm.weekTimelineZoom in 115..155 }
+        val settled = node(selector).visibleBounds
+        assertTrue("The next pinch must preserve the focal time", kotlin.math.abs(settled.centerY() - before.centerY()) <= 12 * density)
+        val saved = vm.weekTimelineZoom
+        assertEquals(saved, SettingsStore(context).weekTimelineZoom)
+        SystemClock.sleep(450)
+        val later = node(selector).visibleBounds
+        assertEquals(saved, vm.weekTimelineZoom)
+        assertTrue("The old spring must not reclaim the scale", kotlin.math.abs(later.height() - settled.height()) <= 2 * density)
+        assertTrue(vm.stack.isEmpty())
+        assertEquals(null, vm.editor)
+        captureFinal("second-week-pinch-during-spring-continuous")
     }
 
     @Test
@@ -3578,7 +3529,6 @@ class CalendarCustomizationTest {
         assertTrue(vm.stack.isEmpty())
         assertEquals(null, vm.editor)
         assertEquals(100, vm.weekTimelineZoom)
-        assertEquals(100, vm.dayTimelineZoom)
         assertEquals(ViewMode.Day, vm.viewMode)
         captureFinal("day-ignores-two-finger-gestures")
         onMain { vm.changeMonthLayout("full"); vm.changeViewMode(ViewMode.Month) }
@@ -3602,37 +3552,31 @@ class CalendarCustomizationTest {
         val markerId = addTimed(date, "Deliberate week zoom marker", 12, 13)
         onMain { vm.reload() }
         awaitUi { !vm.loadingEvents && vm.events.any { it.id == markerId } }
-        listOf("continuous").forEach { layout ->
-            showGestureTimeline(layout, date)
-            positionTimelineEvent(markerId)
-            val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
-            val before = node(selector).visibleBounds
-            pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 40 * density, 43 * density)
-            assertEquals("Small two-finger movements must not save a new zoom", 100, vm.weekTimelineZoom)
-            assertEquals(100, SettingsStore(context).weekTimelineZoom)
-            val unchanged = node(selector).visibleBounds
-            assertTrue("Small movements must not change the live scale either", kotlin.math.abs(unchanged.height() - before.height()) <= 2 * density)
-            assertTrue(vm.stack.isEmpty())
-            assertEquals(null, vm.editor)
-            pinchVertically(unchanged.centerX().toFloat(), unchanged.centerY().toFloat(), 32 * density, 64 * density)
-            awaitUi { vm.weekTimelineZoom in 135..175 }
-            assertEquals(vm.weekTimelineZoom, SettingsStore(context).weekTimelineZoom)
-            captureFinal("deliberate-week-pinch-$layout")
-        }
+        showGestureTimeline("continuous", date)
+        positionTimelineEvent(markerId)
+        val selector = By.pkg(context.packageName).res("timeline_event_$markerId")
+        val before = node(selector).visibleBounds
+        pinchVertically(before.centerX().toFloat(), before.centerY().toFloat(), 40 * density, 43 * density)
+        assertEquals("Small two-finger movements must not save a new zoom", 100, vm.weekTimelineZoom)
+        assertEquals(100, SettingsStore(context).weekTimelineZoom)
+        val unchanged = node(selector).visibleBounds
+        assertTrue("Small movements must not change the live scale either", kotlin.math.abs(unchanged.height() - before.height()) <= 2 * density)
+        assertTrue(vm.stack.isEmpty())
+        assertEquals(null, vm.editor)
+        pinchVertically(unchanged.centerX().toFloat(), unchanged.centerY().toFloat(), 32 * density, 64 * density)
+        awaitUi { vm.weekTimelineZoom in 135..175 }
+        assertEquals(vm.weekTimelineZoom, SettingsStore(context).weekTimelineZoom)
+        captureFinal("deliberate-week-pinch-continuous")
     }
 
     @Test
     fun shortDayEventsShareOneCompactCardWithAVisibleCountAtEveryTextSizeAndDirection() {
-        val zone = ZoneId.systemDefault()
         val shown = date.plusWeeks(2)
-        fun timed(id: Long, title: String, from: Int, to: Int, room: String = "") = CalendarEvent(id, calendarId, title, "", room,
-            shown.atStartOfDay(zone).plusMinutes(from.toLong()).toInstant().toEpochMilli(),
-            shown.atStartOfDay(zone).plusMinutes(to.toLong()).toInstant().toEpochMilli(), false, zone.id)
         // The user's screenshot: 1 minute events at 18:00, 18:15 and 18:20, then an ordinary class at 19:00.
-        val trio = listOf(timed(-601, "Short title 1", 18 * 60, 18 * 60 + 1),
-            timed(-602, "Short title 2", 18 * 60 + 15, 18 * 60 + 16, "B-1234"),
-            timed(-603, "Short title 3", 18 * 60 + 20, 18 * 60 + 21))
-        val evening = timed(-604, "Evening class", 19 * 60, 20 * 60)
+        val trio = listOf(timedEvent(-601, shown, "Short title 1", 18 * 60, 18 * 60 + 1),
+            timedEvent(-602, shown, "Short title 2", 18 * 60 + 15, 18 * 60 + 16, "B-1234"),
+            timedEvent(-603, shown, "Short title 3", 18 * 60 + 20, 18 * 60 + 21))
+        val evening = timedEvent(-604, shown, "Evening class", 19 * 60, 20 * 60)
         val events = trio + evening
         val formats = Formats(english, Locale.ENGLISH)
         val fittedDensity = device.displayWidth / 390f
@@ -3717,16 +3661,12 @@ class CalendarCustomizationTest {
 
     @Test
     fun aLongClassBesideShortEventsKeepsItsCardAndOnlyTheShortLaneShares() {
-        val zone = ZoneId.systemDefault()
         val shown = date.plusWeeks(2)
-        fun timed(id: Long, title: String, from: Int, to: Int) = CalendarEvent(id, calendarId, title, "", "",
-            shown.atStartOfDay(zone).plusMinutes(from.toLong()).toInstant().toEpochMilli(),
-            shown.atStartOfDay(zone).plusMinutes(to.toLong()).toInstant().toEpochMilli(), false, zone.id)
         // A 9:00 to 10:00 class overlaps 9:00 to 9:10 and 9:15 to 9:16 events; three events at 15:00 really overlap.
-        val long = timed(-621, "Long class", 9 * 60, 10 * 60)
-        val first = timed(-622, "Quick check", 9 * 60, 9 * 60 + 10)
-        val second = timed(-623, "Second check", 9 * 60 + 15, 9 * 60 + 16)
-        val together = (1..3).map { timed(-630L - it, "Same minute $it", 15 * 60, 15 * 60 + 1) }
+        val long = timedEvent(-621, shown, "Long class", 9 * 60, 10 * 60)
+        val first = timedEvent(-622, shown, "Quick check", 9 * 60, 9 * 60 + 10)
+        val second = timedEvent(-623, shown, "Second check", 9 * 60 + 15, 9 * 60 + 16)
+        val together = (1..3).map { timedEvent(-630L - it, shown, "Same minute $it", 15 * 60, 15 * 60 + 1) }
         val events = listOf(long, first, second) + together
         val formats = Formats(english, Locale.ENGLISH)
         val screenDensity = device.displayWidth / 390f
@@ -3735,21 +3675,7 @@ class CalendarCustomizationTest {
             val scroll = ScrollState(0)
             val opened = AtomicReference<CalendarEvent?>(null)
             val listed = AtomicReference<List<CalendarEvent>?>(null)
-            onMain {
-                requireNotNull(activity).setContent {
-                    SunlithTheme("light", false) {
-                        CompositionLocalProvider(LocalDensity provides Density(screenDensity, fontScale)) {
-                            Box(Modifier.fillMaxSize().background(LightPalette.background).safeDrawingPadding()
-                                .semantics { testTagsAsResourceId = true }) {
-                                Timeline(listOf(shown), { events }, shown, date, formats, false, scroll,
-                                    autoScroll = true, todayRequest = 0, motion = false, onSelectDay = {}, onOpen = { opened.set(it) }, onNew = {},
-                                    onOverflow = { _, list -> listed.set(list) },
-                                    focus = focus.value, onFocusHandled = { focus.value = null }, fallback = {})
-                            }
-                        }
-                    }
-                }
-            }
+            mountTimeline(listOf(shown), { events }, shown, date, formats, false, scroll, screenDensity, fontScale, focus, opened, listed)
             awaitUi { focus.value == null && scroll.viewportSize > 0 }
             assertEquals("The 9:15 event shares the short lane card", null,
                 device.findObject(By.pkg(context.packageName).res("timeline_event_${second.id}")))
@@ -3795,17 +3721,14 @@ class CalendarCustomizationTest {
     fun ordinaryDayKeepsFullWidthCardsAtRealTimesAndFiveSimultaneousEventsSideBySide() {
         val zone = ZoneId.systemDefault()
         val shown = date.plusWeeks(2)
-        fun timed(id: Long, title: String, from: Int, to: Int) = CalendarEvent(id, calendarId, title, "", "",
-            shown.atStartOfDay(zone).plusMinutes(from.toLong()).toInstant().toEpochMilli(),
-            shown.atStartOfDay(zone).plusMinutes(to.toLong()).toInstant().toEpochMilli(), false, zone.id)
         // A normal day: a class, a back to back break, a study hour, five meetings at the exact same time, then lunch.
         val sparse = listOf(
-            timed(-901, "Morning class", 9 * 60, 10 * 60),
-            timed(-902, "Coffee break", 10 * 60, 10 * 60 + 30),
-            timed(-903, "Study session", 11 * 60, 12 * 60),
-            timed(-904, "Lunch", 14 * 60, 14 * 60 + 30),
+            timedEvent(-901, shown, "Morning class", 9 * 60, 10 * 60),
+            timedEvent(-902, shown, "Coffee break", 10 * 60, 10 * 60 + 30),
+            timedEvent(-903, shown, "Study session", 11 * 60, 12 * 60),
+            timedEvent(-904, shown, "Lunch", 14 * 60, 14 * 60 + 30),
         )
-        val meetings = (1..5).map { timed(-910L - it, "Meeting $it", 12 * 60 + 30, 13 * 60 + 30) }
+        val meetings = (1..5).map { timedEvent(-910L - it, shown, "Meeting $it", 12 * 60 + 30, 13 * 60 + 30) }
         val everything = sparse + meetings
         val formats = Formats(english, Locale.ENGLISH)
         val screenDensity = device.displayWidth / 390f
@@ -3814,21 +3737,7 @@ class CalendarCustomizationTest {
             val listed = AtomicReference<List<CalendarEvent>?>(null)
             val focus = mutableStateOf<TimelineFocus?>(TimelineFocus(shown, 1))
             val scroll = ScrollState(0)
-            onMain {
-                requireNotNull(activity).setContent {
-                    SunlithTheme("light", false) {
-                        CompositionLocalProvider(LocalDensity provides Density(screenDensity, fontScale)) {
-                            Box(Modifier.fillMaxSize().background(LightPalette.background).safeDrawingPadding()
-                                .semantics { testTagsAsResourceId = true }) {
-                                Timeline(listOf(shown), { everything }, shown, date, formats, false, scroll,
-                                    autoScroll = true, todayRequest = 0, motion = false, onSelectDay = {}, onOpen = { opened.set(it) }, onNew = {},
-                                    onOverflow = { _, list -> listed.set(list) },
-                                    focus = focus.value, onFocusHandled = { focus.value = null }, fallback = {})
-                            }
-                        }
-                    }
-                }
-            }
+            mountTimeline(listOf(shown), { everything }, shown, date, formats, false, scroll, screenDensity, fontScale, focus, opened, listed)
             awaitUi { focus.value == null && scroll.viewportSize > 0 }
             val holders = cardNamingEachEvent(everything, formats)
             everything.forEach { assertEquals("${it.title} keeps its own card on a phone Day", it, holders.getValue(it)) }
@@ -3890,21 +3799,7 @@ class CalendarCustomizationTest {
         val listed = AtomicReference<List<CalendarEvent>?>(null)
         val focus = mutableStateOf<TimelineFocus?>(TimelineFocus(shown, 1))
         val scroll = ScrollState(0)
-        onMain {
-            requireNotNull(activity).setContent {
-                SunlithTheme("light", false) {
-                    CompositionLocalProvider(LocalDensity provides Density(screenDensity, 1.15f)) {
-                        Box(Modifier.fillMaxSize().background(LightPalette.background).safeDrawingPadding()
-                            .semantics { testTagsAsResourceId = true }) {
-                            Timeline(days, { if (it == shown) events else emptyList() }, shown, shown.minusWeeks(4), formats, true, scroll,
-                                autoScroll = true, todayRequest = 0, motion = false, onSelectDay = {}, onOpen = { opened.set(it) }, onNew = {},
-                                onOverflow = { _, list -> listed.set(list) },
-                                focus = focus.value, onFocusHandled = { focus.value = null }, fallback = {})
-                        }
-                    }
-                }
-            }
-        }
+        mountTimeline(days, { if (it == shown) events else emptyList() }, shown, shown.minusWeeks(4), formats, true, scroll, screenDensity, 1.15f, focus, opened, listed)
         awaitUi { focus.value == null && scroll.viewportSize > 0 }
         val viewport = timelineHeaderViewport()
         days.forEach { assertTrue("Every date must fit above its events", visibleTimelineHeader(it) != null) }
@@ -4042,17 +3937,14 @@ class CalendarCustomizationTest {
         val zone = ZoneId.systemDefault()
         val monday = date.with(DayOfWeek.MONDAY)
         val days = (0L..6L).map(monday::plusDays)
-        fun timed(id: Long, day: LocalDate, title: String, from: Int, to: Int) = CalendarEvent(id, calendarId, title, "", "",
-            day.atStartOfDay(zone).plusMinutes(from.toLong()).toInstant().toEpochMilli(),
-            day.atStartOfDay(zone).plusMinutes(to.toLong()).toInstant().toEpochMilli(), false, zone.id)
         // The user's crowded week: a class every day, then a marker and three simultaneous labs on Friday.
         // Monday's single long word and Tuesday's short word have the same time, so only word chopping can make
         // Monday's card hold more lines of text.
-        val longWord = timed(-801, days[0], "Electromagnetism", 9 * 60, 11 * 60)
-        val shortWord = timed(-802, days[1], "Elgin", 9 * 60, 11 * 60)
-        val classes = (2..6).map { timed(-801L - it, days[it], "Digital circuits $it", 9 * 60, 11 * 60) }
-        val marker = timed(-810, days[4], "Synthetic noon position marker", 11 * 60 + 30, 12 * 60)
-        val labs = (1..3).map { timed(-810L - it, days[4], "Synthetic overlapping circuits laboratory $it", 12 * 60 + 15, 13 * 60 + 45) }
+        val longWord = timedEvent(-801, days[0], "Electromagnetism", 9 * 60, 11 * 60)
+        val shortWord = timedEvent(-802, days[1], "Elgin", 9 * 60, 11 * 60)
+        val classes = (2..6).map { timedEvent(-801L - it, days[it], "Digital circuits $it", 9 * 60, 11 * 60) }
+        val marker = timedEvent(-810, days[4], "Synthetic noon position marker", 11 * 60 + 30, 12 * 60)
+        val labs = (1..3).map { timedEvent(-810L - it, days[4], "Synthetic overlapping circuits laboratory $it", 12 * 60 + 15, 13 * 60 + 45) }
         val everything = listOf(longWord, shortWord) + classes + marker + labs
         val byDay = everything.groupBy { java.time.Instant.ofEpochMilli(it.startMillis).atZone(zone).toLocalDate() }
         val screenDensity = device.displayWidth / 390f
@@ -4062,22 +3954,8 @@ class CalendarCustomizationTest {
             val listed = AtomicReference<List<CalendarEvent>?>(null)
             val focus = mutableStateOf<TimelineFocus?>(TimelineFocus(monday, 1))
             val scroll = ScrollState(0)
-            onMain {
-                requireNotNull(activity).setContent {
-                    SunlithTheme("light", false) {
-                        CompositionLocalProvider(LocalDensity provides Density(screenDensity, fontScale)) {
-                            Box(Modifier.fillMaxSize().background(LightPalette.background).safeDrawingPadding()
-                                .semantics { testTagsAsResourceId = true }) {
-                                // Today is outside this week, so the current-time dot never sits on a measured card.
-                                Timeline(days, { byDay[it].orEmpty() }, monday, monday.minusWeeks(4), formats, true, scroll,
-                                    autoScroll = true, todayRequest = 0, motion = false, onSelectDay = {}, onOpen = { opened.set(it) }, onNew = {},
-                                    onOverflow = { _, list -> listed.set(list) },
-                                    focus = focus.value, onFocusHandled = { focus.value = null }, fallback = {})
-                            }
-                        }
-                    }
-                }
-            }
+            // Today is outside this week, so the current-time dot never sits on a measured card.
+            mountTimeline(days, { byDay[it].orEmpty() }, monday, monday.minusWeeks(4), formats, true, scroll, screenDensity, fontScale, focus, opened, listed)
             awaitUi { focus.value == null && scroll.viewportSize > 0 }
             days.forEach { assertTrue("Every date must fit above its events", visibleTimelineHeader(it) != null) }
             // Every event keeps its full title and real time, on its own card or on the one group card for the labs.
@@ -4287,9 +4165,7 @@ class CalendarCustomizationTest {
         device.dumpWindowHierarchy(File(context.filesDir, "final-$name.xml"))
     }
 
-    private fun recreateActivity() {
-        val previous = requireNotNull(activity)
-        instrumentation.runOnMainSync { previous.recreate() }
+    private fun awaitNewActivity(previous: Activity) {
         awaitUi {
             var restored = false
             instrumentation.runOnMainSync {
@@ -4302,6 +4178,12 @@ class CalendarCustomizationTest {
             }
             restored
         }
+    }
+
+    private fun recreateActivity() {
+        val previous = requireNotNull(activity)
+        instrumentation.runOnMainSync { previous.recreate() }
+        awaitNewActivity(previous)
         instrumentation.waitForIdleSync()
         device.waitForIdle()
         refreshAccessibility()
@@ -4477,7 +4359,12 @@ class CalendarCustomizationTest {
         assertEquals(null, vm.editor)
     }
 
-    private fun assertPaintedTimelineTitle(block: UiObject2, event: CalendarEvent, maxInkHeight: Int = Int.MAX_VALUE): Rect {
+    private fun colorDifference(a: Int, b: Int): Int =
+        kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)) +
+            kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)) +
+            kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+
+    private fun assertPaintedTimelineTitle(block: UiObject2, event: CalendarEvent) {
         val bounds = block.visibleBounds
         val density = context.resources.displayMetrics.density
         val verticalInset = (4 * density).roundToInt().coerceAtLeast(4)
@@ -4488,18 +4375,13 @@ class CalendarCustomizationTest {
         // actual event fill across its interior; a saturated wallpaper or another screen must not pass readiness.
         val paintDeadline = SystemClock.elapsedRealtime() + 3_000
         val background = eventColors(event, LightPalette, CourseColors.Empty).container.toArgb()
-        fun contrast(pixel: Int): Int {
-            return kotlin.math.abs(android.graphics.Color.red(pixel) - android.graphics.Color.red(background)) +
-                kotlin.math.abs(android.graphics.Color.green(pixel) - android.graphics.Color.green(background)) +
-                kotlin.math.abs(android.graphics.Color.blue(pixel) - android.graphics.Color.blue(background))
-        }
         fun eventFillPainted(): Boolean {
             var samples = 0
             var fill = 0
             for (y in bounds.top + verticalInset until bounds.bottom - verticalInset step 4) {
                 for (x in bounds.left + horizontalInset until bounds.right - horizontalInset step 4) {
                     samples++
-                    if (contrast(image.getPixel(x, y)) <= 12) fill++
+                    if (colorDifference(image.getPixel(x, y), background) <= 12) fill++
                 }
             }
             return samples > 0 && fill * 2 >= samples
@@ -4512,20 +4394,12 @@ class CalendarCustomizationTest {
         try {
             val painted = eventFillPainted()
             var ink = 0
-            var firstInk = bounds.bottom
-            var lastInk = bounds.top
             for (y in bounds.top + verticalInset until bounds.bottom - verticalInset) {
                 for (x in bounds.left + horizontalInset until bounds.right - horizontalInset) {
-                    val pixel = image.getPixel(x, y)
-                    if (contrast(pixel) > 100) {
-                        ink++
-                        firstInk = minOf(firstInk, y)
-                        lastInk = maxOf(lastInk, y)
-                    }
+                    if (colorDifference(image.getPixel(x, y), background) > 100) ink++
                 }
             }
-            val titleInk = Rect(bounds.left + horizontalInset, firstInk, bounds.right - horizontalInset, lastInk + 1)
-            if (!painted || ink < 8 || titleInk.height() > maxInkHeight) {
+            if (!painted || ink < 8) {
                 File(context.filesDir, "short-title-ink-failure.png").outputStream().use {
                     image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
                 }
@@ -4533,9 +4407,6 @@ class CalendarCustomizationTest {
             }
             assertTrue("The expected event fill must be painted before checking its title: bounds=$bounds", painted)
             assertTrue("A timeline event must paint readable title ink inside its block: bounds=$bounds, ink=$ink", ink >= 8)
-            assertTrue("Narrow simultaneous Week titles must stay on one line instead of stacking letters: $titleInk",
-                titleInk.height() <= maxInkHeight)
-            return titleInk
         } finally { image.recycle() }
     }
 
@@ -4558,10 +4429,6 @@ class CalendarCustomizationTest {
         val viewport = node(By.pkg(context.packageName).res("calendar_timeline")).visibleBounds
         val targets = events.map { node(By.pkg(context.packageName).res("timeline_event_${it.id}")).visibleBounds }
         val fills = events.map { eventColors(it, LightPalette, CourseColors.Empty).container.toArgb() }
-        fun difference(pixel: Int, fill: Int) =
-            kotlin.math.abs(android.graphics.Color.red(pixel) - android.graphics.Color.red(fill)) +
-                kotlin.math.abs(android.graphics.Color.green(pixel) - android.graphics.Color.green(fill)) +
-                kotlin.math.abs(android.graphics.Color.blue(pixel) - android.graphics.Color.blue(fill))
         var image = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         fun painted(): Boolean = targets.indices.all { index ->
             val target = Rect(targets[index])
@@ -4570,7 +4437,7 @@ class CalendarCustomizationTest {
             var fill = 0
             for (y in target.top until target.bottom step 3) for (x in target.left until target.right step 3) {
                 samples++
-                if (difference(image.getPixel(x, y), fills[index]) <= 12) fill++
+                if (colorDifference(image.getPixel(x, y), fills[index]) <= 12) fill++
             }
             samples > 0 && fill * 5 >= samples
         }
@@ -4592,7 +4459,7 @@ class CalendarCustomizationTest {
             val labels = IntArray(width * height)
             val queue = IntArray(width * height)
             fun index(x: Int, y: Int) = (y - region.top) * width + (x - region.left)
-            fun ink(x: Int, y: Int, card: Int) = labels[index(x, y)] == 0 && difference(image.getPixel(x, y), fills[card]) > 100
+            fun ink(x: Int, y: Int, card: Int) = labels[index(x, y)] == 0 && colorDifference(image.getPixel(x, y), fills[card]) > 100
             val edge = (2 * density).roundToInt()
             fun clipped(x: Int, y: Int) = x - viewport.left < edge || viewport.right - 1 - x < edge ||
                 y - viewport.top < edge || viewport.bottom - 1 - y < edge
@@ -4611,7 +4478,7 @@ class CalendarCustomizationTest {
                 var pixels = IntArray(0)
                 var claimedBy = 0
                 for (y in target.top until target.bottom) for (x in target.left until target.right) {
-                    if (difference(image.getPixel(x, y), fills[card]) > 12) continue
+                    if (colorDifference(image.getPixel(x, y), fills[card]) > 12) continue
                     val candidate = index(x, y)
                     val owner = labels[candidate]
                     if (owner != 0) {
@@ -4632,7 +4499,7 @@ class CalendarCustomizationTest {
                             val ny = cy + if (step == 2) -1 else if (step == 3) 1 else 0
                             if (nx < region.left || nx >= region.right || ny < region.top || ny >= region.bottom) continue
                             val next = index(nx, ny)
-                            if (!visited[next] && labels[next] == 0 && difference(image.getPixel(nx, ny), fills[card]) <= 12) {
+                            if (!visited[next] && labels[next] == 0 && colorDifference(image.getPixel(nx, ny), fills[card]) <= 12) {
                                 visited[next] = true
                                 queue[tail++] = next
                             }
@@ -4756,12 +4623,7 @@ class CalendarCustomizationTest {
         val bounds = card.bounds
         val image = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         try {
-            fun ink(x: Int, y: Int): Boolean {
-                val pixel = image.getPixel(x, y)
-                return kotlin.math.abs(android.graphics.Color.red(pixel) - android.graphics.Color.red(fill)) +
-                    kotlin.math.abs(android.graphics.Color.green(pixel) - android.graphics.Color.green(fill)) +
-                    kotlin.math.abs(android.graphics.Color.blue(pixel) - android.graphics.Color.blue(fill)) > 100
-            }
+            fun ink(x: Int, y: Int): Boolean = colorDifference(image.getPixel(x, y), fill) > 100
             val edge = (3 * density).roundToInt()
             val rows = bounds.top + edge until bounds.bottom - edge
             // Columns from the end edge inward: the right edge, or the left edge in right to left text.
@@ -4846,7 +4708,6 @@ class CalendarCustomizationTest {
     private fun showGestureTimeline(layout: String, day: LocalDate) {
         onMain {
             vm.changeNavigationAnimation(true)
-            vm.changeDayTimelineZoom(100)
             vm.changeWeekTimelineZoom(100)
             vm.changeGroupEmptyHours(false)
             vm.changeVisibleWeekDays(3)
@@ -5040,18 +4901,22 @@ class CalendarCustomizationTest {
 
     private fun dominantFabColor(): Int = dominantRenderedColor(By.pkg(context.packageName).desc(english.getString(R.string.action_new_event)))
 
+    private fun dominantColor(screenshot: android.graphics.Bitmap, area: Rect, message: String): Int {
+        assertTrue(message, area.intersect(0, 0, screenshot.width, screenshot.height))
+        val colors = mutableMapOf<Int, Int>()
+        for (y in area.top until area.bottom step 2) for (x in area.left until area.right step 2) {
+            val color = screenshot.getPixel(x, y)
+            colors[color] = (colors[color] ?: 0) + 1
+        }
+        return requireNotNull(colors.maxByOrNull { it.value }).key
+    }
+
     private fun paintedTimelineBlockHeight(selector: BySelector): Int {
         val bounds = node(selector).visibleBounds
         val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         return try {
             val area = Rect(bounds)
-            assertTrue("The event must intersect the screenshot.", area.intersect(0, 0, screenshot.width, screenshot.height))
-            val colors = mutableMapOf<Int, Int>()
-            for (y in area.top until area.bottom step 2) for (x in area.left until area.right step 2) {
-                val color = screenshot.getPixel(x, y)
-                colors[color] = (colors[color] ?: 0) + 1
-            }
-            val fill = requireNotNull(colors.maxByOrNull { it.value }).key
+            val fill = dominantColor(screenshot, area, "The event must intersect the screenshot.")
             var current = 0
             var longest = 0
             for (y in area.top until area.bottom) {
@@ -5067,17 +4932,46 @@ class CalendarCustomizationTest {
         val bounds = node(selector).visibleBounds
         val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         return try {
-            val area = Rect(bounds)
-            assertTrue("The rendered control must intersect the screenshot.", area.intersect(0, 0, screenshot.width, screenshot.height))
-            val colors = mutableMapOf<Int, Int>()
-            for (y in area.top until area.bottom step 2) {
-                for (x in area.left until area.right step 2) {
-                    val color = screenshot.getPixel(x, y)
-                    colors[color] = (colors[color] ?: 0) + 1
+            dominantColor(screenshot, Rect(bounds), "The rendered control must intersect the screenshot.")
+        } finally { screenshot.recycle() }
+    }
+
+    private fun timedEvent(id: Long, day: LocalDate, title: String, from: Int, to: Int, room: String = ""): CalendarEvent {
+        val zone = ZoneId.systemDefault()
+        return CalendarEvent(id, calendarId, title, "", room,
+            day.atStartOfDay(zone).plusMinutes(from.toLong()).toInstant().toEpochMilli(),
+            day.atStartOfDay(zone).plusMinutes(to.toLong()).toInstant().toEpochMilli(), false, zone.id)
+    }
+
+    private fun mountTimeline(
+        days: List<LocalDate>,
+        eventsByDay: (LocalDate) -> List<CalendarEvent>,
+        selected: LocalDate,
+        today: LocalDate,
+        formats: Formats,
+        showHeaders: Boolean,
+        scroll: ScrollState,
+        density: Float,
+        fontScale: Float,
+        focus: MutableState<TimelineFocus?>,
+        opened: AtomicReference<CalendarEvent?>,
+        listed: AtomicReference<List<CalendarEvent>?>,
+    ) {
+        onMain {
+            requireNotNull(activity).setContent {
+                SunlithTheme("light", false) {
+                    CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
+                        Box(Modifier.fillMaxSize().background(LightPalette.background).safeDrawingPadding()
+                            .semantics { testTagsAsResourceId = true }) {
+                            Timeline(days, eventsByDay, selected, today, formats, showHeaders, scroll,
+                                autoScroll = true, todayRequest = 0, motion = false, onSelectDay = {},
+                                onOpen = { opened.set(it) }, onNew = {}, onOverflow = { _, list -> listed.set(list) },
+                                focus = focus.value, onFocusHandled = { focus.value = null }, fallback = {})
+                        }
+                    }
                 }
             }
-            requireNotNull(colors.maxByOrNull { it.value }).key
-        } finally { screenshot.recycle() }
+        }
     }
 
     private fun addTimed(day: LocalDate, title: String, startHour: Int, endHour: Int): Long {

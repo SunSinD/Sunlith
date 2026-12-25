@@ -2,20 +2,11 @@ package io.github.sunsind.sunlith.school
 
 import android.content.Context
 import android.os.SystemClock
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.AtomicFile
 import android.util.Log
-import java.io.File
 import java.io.IOException
-import java.security.KeyStore
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicLong
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -113,43 +104,19 @@ internal data class SchoolMessagesCache(
 }
 
 internal class SchoolMessagesStore(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "school-messages-v1.bin"))
+    private val file = SchoolEncryptedFile(context, "school-messages-v1.bin", "sunlith-school-messages-v1", "sunlith-school-messages-v1", MAX_BYTES)
     fun load(): SchoolMessagesCache? = synchronized(LOCK) {
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return@synchronized null
+        if (!file.exists()) return@synchronized null
         try {
-            val data = file.openRead().use { input -> schoolRequire(input.available() <= MAX_BYTES); input.readBytes() }
-            schoolRequire(data.size >= 29 && data[0] == 1.toByte())
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOfRange(1, 13)))
-            cipher.updateAAD(AAD)
-            val json = JSONObject(String(cipher.doFinal(data.copyOfRange(13, data.size)), Charsets.UTF_8))
+            val json = JSONObject(file.read())
             SchoolMessagesCache.read(json).also { if (json.has("mail") || json.has("folders")) save(it) }
         } catch (_: Exception) { clear(); null }
     }
-    fun save(cache: SchoolMessagesCache) = synchronized(LOCK) {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(AAD)
-        val bytes = byteArrayOf(1) + cipher.iv + cipher.doFinal(cache.json().toString().toByteArray(Charsets.UTF_8))
-        schoolRequire(bytes.size <= MAX_BYTES)
-        val stream = file.startWrite()
-        try { stream.write(bytes); file.finishWrite(stream) } catch (e: Exception) { file.failWrite(stream); throw e }
-    }
+    fun save(cache: SchoolMessagesCache) = synchronized(LOCK) { file.write(cache.json().toString()) }
     fun clear() = synchronized(LOCK) { file.delete() }
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setRandomizedEncryptionRequired(true).build())
-        }.generateKey()
-    }
     companion object {
         internal val LOCK = Any()
         internal const val MAX_BYTES = 8 * 1024 * 1024
-        private const val ALIAS = "sunlith-school-messages-v1"
-        private val AAD = "sunlith-school-messages-v1".toByteArray(Charsets.UTF_8)
     }
 }
 
@@ -191,7 +158,7 @@ internal class SchoolMessagesManager(
         val unknownDates = unresolvedNoticeDates(cached.admin, notices, record.baseline)
         val preserved = record.baseline.filter { it.kind == SchoolNoticeInterpreter.NOTICE_KIND && it.date in unknownDates }
         val preservedIds = preserved.map { it.id }.toSet()
-        return (SchoolNoticeInterpreter.items(notices, english = false)
+        return (SchoolNoticeInterpreter.items(notices, english)
             .filterNot { it.id in preservedIds } + preserved)
             .filter { inTerm(it) && !it.date.isBefore(today.minusDays(14)) }
     }
@@ -226,11 +193,6 @@ internal class SchoolMessagesManager(
         synchronized(SchoolMessagesStore.LOCK) { store.clear(); cache = null }
         session = null; lastAttempt = null; signInBlockedToken = null
         mutableState.value = SchoolMessagesState()
-    }
-
-    override suspend fun portalLinks(): List<SchoolPortalLink> = when (val result = loadPortalLinks()) {
-        is SchoolPortalLinks.Loaded -> result.links
-        is SchoolPortalLinks.Failed -> throw SchoolFailure(when (result.status) { SchoolAdminStatus.SIGN_IN -> SchoolError.SIGN_IN; SchoolAdminStatus.UNRECOGNIZED -> SchoolError.INVALID_DATA; SchoolAdminStatus.UNAVAILABLE -> SchoolError.UNAVAILABLE; else -> SchoolError.NETWORK })
     }
 
     override suspend fun loadPortalLinks(): SchoolPortalLinks = scope.async {
@@ -277,7 +239,10 @@ internal class SchoolMessagesManager(
             lastAttempt = now
             active = kotlinx.coroutines.currentCoroutineContext()[Job]
             mutableState.value = mutableState.value.copy(busy = true)
-            var next = synchronized(SchoolMessagesStore.LOCK) { current(record) } ?: SchoolMessagesCache(record.account, record.connection)
+            var next = synchronized(SchoolMessagesStore.LOCK) {
+                if (generation.get() == stamp) publish(record)
+                current(record)
+            } ?: SchoolMessagesCache(record.account, record.connection)
             val previous = next
             val client = clientFactory(record.portal, language())
             val previousNotices = SchoolNoticeInterpreter.interpret(next.admin)

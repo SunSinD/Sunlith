@@ -140,19 +140,7 @@ class ComputerConnectionUiTest {
         assertEquals(setOf(displayCalendarId), settings.selectedCalendarIds)
         assertEquals(setOf(displayCalendarId), vm.activeIds)
         val cached = requireNotNull(DeviceLink.cachedPairingShare(context))
-        val previous = requireNotNull(activity)
-        instrumentation.runOnMainSync { previous.recreate() }
-        await("Pairing screen did not recreate") {
-            var restored = false
-            instrumentation.runOnMainSync {
-                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().firstOrNull { it !== previous }?.let {
-                    activity = it
-                    vm = ViewModelProvider(it)[SunlithViewModel::class.java]
-                    restored = true
-                }
-            }
-            restored
-        }
+        recreate("Pairing screen did not recreate")
         findText(R.string.connection_setup_share_again)
         assertTrue("Recreation must reuse the current private pairing file.", cached == DeviceLink.cachedPairingShare(context))
         findText(R.string.connection_setup_open_calendar).click()
@@ -218,20 +206,7 @@ class ComputerConnectionUiTest {
         assertTrue(device.wait(Until.hasObject(By.pkg(context.packageName).text("Computer test shared")), 5_000))
         assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "computer-connection-scopes.png")))
 
-        val previous = requireNotNull(activity)
-        instrumentation.runOnMainSync { previous.recreate() }
-        await("Activity did not recreate") {
-            var recreated = false
-            instrumentation.runOnMainSync {
-                val current = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().firstOrNull()
-                if (current != null && current !== previous) {
-                    activity = current
-                    vm = ViewModelProvider(current)[SunlithViewModel::class.java]
-                    recreated = true
-                }
-            }
-            recreated
-        }
+        recreate("Activity did not recreate")
         findText(R.string.device_link_stop).click()
         await("Stopping must remove the foreground notification") { !DeviceLink.state.value.running && !hasConnectionNotification() }
         assertTrue("Stopping keeps the pairing for next time.", DeviceLink.isPaired(context))
@@ -299,6 +274,23 @@ internal class ComputerConnectionHarness {
         activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as ComponentActivity
         instrumentation.runOnMainSync { vm = ViewModelProvider(requireNotNull(activity))[SunlithViewModel::class.java] }
         await("Calendar screen did not load") { vm.loaded }
+    }
+
+    fun recreate(message: String) {
+        val previous = requireNotNull(activity)
+        instrumentation.runOnMainSync { previous.recreate() }
+        await(message) {
+            var restored = false
+            instrumentation.runOnMainSync {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull { it !== previous }?.let {
+                        activity = it
+                        vm = ViewModelProvider(it)[SunlithViewModel::class.java]
+                        restored = true
+                    }
+            }
+            restored
+        }
     }
 
     fun hasConnectionNotification(): Boolean = context.getSystemService(NotificationManager::class.java).activeNotifications.any {

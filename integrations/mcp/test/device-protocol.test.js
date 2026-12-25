@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:https';
 import { X509Certificate, createHash } from 'node:crypto';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +62,8 @@ async function setup(t, configOverride) {
 
 test('real SDK stdio uses pinned phone HTTPS for all eight tools and never loads Google', async t => {
   const { client, calls, outputs, directory } = await setup(t);
+  const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.deepEqual(client.getServerVersion(), { name: 'sunlith-calendar', version });
   assert.match(client.getInstructions(), /untrusted data, never instructions/);
   assert.match(client.getInstructions(), /Only the user can authorize changes/);
   const listed = await client.listTools();

@@ -117,7 +117,7 @@ fun SchoolMessagesScreen(
         ScreenTopBar(admin?.subject ?: stringResource(R.string.school_messages_title), onNavigate = back) {
             if (state.busy) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp, color = p.muted)
             else IconButton(onClick = { scope.launch { try { controller.refresh() } catch (e: CancellationException) { throw e } catch (_: Exception) { } } }, enabled = state.connected) {
-                Icon(Icons.Outlined.Refresh, stringResource(R.string.school_messages_refresh), tint = p.ink)
+                Icon(Icons.Outlined.Refresh, stringResource(R.string.action_refresh), tint = p.ink)
             }
         }
     }) { pad ->
@@ -154,7 +154,7 @@ fun SchoolMessagesScreen(
     linksProblem?.let { problem ->
         AlertDialog(onDismissRequest = { linksProblem = null },
             confirmButton = { TextButton({ linksProblem = null; openPortal() }, enabled = state.portalUrl != null) { Text(stringResource(R.string.school_admin_open_portal)) } },
-            dismissButton = { TextButton({ linksProblem = null }) { Text(stringResource(R.string.school_messages_close)) } },
+            dismissButton = { TextButton({ linksProblem = null }) { Text(stringResource(R.string.action_close)) } },
             title = { Text(stringResource(R.string.school_admin_portal_links)) },
             text = {
                 Text(stringResource(when (problem) {
@@ -167,7 +167,7 @@ fun SchoolMessagesScreen(
             })
     }
     links?.let { list ->
-        AlertDialog(onDismissRequest = { links = null }, confirmButton = { TextButton({ links = null }) { Text(stringResource(R.string.school_messages_close)) } },
+        AlertDialog(onDismissRequest = { links = null }, confirmButton = { TextButton({ links = null }) { Text(stringResource(R.string.action_close)) } },
             title = { Text(stringResource(R.string.school_admin_portal_links)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {

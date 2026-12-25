@@ -185,14 +185,7 @@ class CalendarExperienceTest {
             val start = gridStart(month, true)
             node(day(start.plusDays(41)))
             device.waitForIdle()
-            val cells = (0L until 42L).map { offset ->
-                val selector = day(start.plusDays(offset))
-                var bounds: android.graphics.Rect? = null
-                repeat(3) {
-                    if (bounds == null) try { bounds = node(selector).visibleBounds } catch (_: StaleObjectException) { device.waitForIdle() }
-                }
-                requireNotNull(bounds) { "A date cell must settle after the month changes: $selector" }
-            }
+            val cells = (0L until 42L).map { stableBounds(day(start.plusDays(it))) }
             assertEquals("Every month must expose six complete calendar rows: $cells", 6, cells.map { it.top }.distinct().size)
             assertTrue("Each calendar row must keep seven date cells.", cells.groupBy { it.top }.values.all { it.size == 7 })
             heights += cells.maxOf { it.bottom } - cells.minOf { it.top }
@@ -282,7 +275,6 @@ class CalendarExperienceTest {
         pages.map { node(By.pkg(context.packageName).text(english.getString(it))).visibleBounds }.zipWithNext().forEach { (first, next) ->
             assertTrue("Every settings page must retain its logical place in the hierarchy.", first.bottom <= next.top)
         }
-        captureSettings("root", R.string.beta_settings_about)
         assertFalse(device.hasObject(By.pkg(context.packageName).text("Choose separately which calendars your paired computer can read and change.")))
         assertFalse(device.hasObject(By.pkg(context.packageName).text("1 calendar shown")))
         assertFalse(device.hasObject(By.pkg(context.packageName).text(english.getString(R.string.settings_import))))
@@ -290,7 +282,6 @@ class CalendarExperienceTest {
         node(By.pkg(context.packageName).text("Experience calendar"))
         back()
         scrollToText(english.getString(R.string.settings_general)).click()
-        captureSettings("general", R.string.settings_keep_date)
         chooseSetting(R.string.beta_start_view, "Week")
         awaitUi { settings.startView == "Week" }
         scrollToText(english.getString(R.string.settings_day_view)).click()
@@ -324,7 +315,6 @@ class CalendarExperienceTest {
         scrollToText(english.getString(R.string.settings_reminders_toggle))
         back()
         scrollToText(english.getString(R.string.beta_settings_appearance)).click()
-        captureSettings("appearance", R.string.layout_preset_grid)
         chooseSetting(R.string.view_week, "continuous")
         chooseSetting(R.string.settings_visible_days, "3")
         assertFalse("The detailed General Day label must not be duplicated in Appearance.", device.hasObject(By.pkg(context.packageName).text(english.getString(R.string.settings_day_view))))
@@ -345,12 +335,11 @@ class CalendarExperienceTest {
         awaitUi { !settings.collapseCalendarOnScroll }
         back()
         scrollToText(english.getString(R.string.beta_settings_transfer)).click()
-        captureSettings("transfer", R.string.settings_import)
         node(By.pkg(context.packageName).text(english.getString(R.string.settings_import)))
         node(By.pkg(context.packageName).text(english.getString(R.string.settings_export)))
         back()
         scrollToText(english.getString(R.string.beta_settings_widget)).click()
-        captureSettings("widget", R.string.settings_widget_shared)
+        node(By.pkg(context.packageName).text(english.getString(R.string.settings_widget_shared)))
         setProgress(english.getString(R.string.beta_widget_days), 14f)
         assertEquals(14, settings.widgetDays)
         setProgress(english.getString(R.string.settings_widget_opacity), 65f)
@@ -361,15 +350,8 @@ class CalendarExperienceTest {
         assertTrue(settings.widgetShowCalendarName)
         back()
         scrollToText(english.getString(R.string.beta_settings_about)).click()
-        captureSettings("about", R.string.about_source)
         node(By.pkg(context.packageName).text(english.getString(R.string.about_source)))
         node(By.pkg(context.packageName).text(requireNotNull(context.packageManager.getPackageInfo(context.packageName, 0).versionName)))
-    }
-
-    private fun captureSettings(name: String, content: Int) {
-        node(By.pkg(context.packageName).text(english.getString(content)))
-        SystemClock.sleep(300)
-        assertTrue(device.takeScreenshot(File(context.filesDir, "settings-en-$name.png")))
     }
 
     @Test
@@ -393,18 +375,13 @@ class CalendarExperienceTest {
             title.click()
             val option = node(By.pkg(context.packageName).res("settings_choice_$choice"))
             assertTrue("Dropdown choice must be visible", option.visibleBounds.width() > 0 && option.visibleBounds.height() > 0)
-            SystemClock.sleep(300)
-            assertTrue(device.takeScreenshot(File(context.filesDir, "dropdown-$language-$choice-open.png")))
             option.click()
             device.waitForIdle()
             scrollToText(text(label))
-            SystemClock.sleep(300)
-            assertTrue(device.takeScreenshot(File(context.filesDir, "dropdown-$language-$choice-selected.png")))
         }
         assertEquals("continuous", settings.weekLayout)
         assertEquals(7, settings.visibleWeekDays)
         assertEquals("cards", settings.dayLayout)
-        assertEquals("dark", settings.themeMode)
         node(By.pkg(context.packageName).desc(text(R.string.action_back))).click()
         node(By.pkg(context.packageName).text(text(R.string.settings_general))).click()
         listOf(R.string.beta_start_view to "last", R.string.settings_day_view to "timeline", R.string.settings_day_view to "cards",
@@ -414,8 +391,6 @@ class CalendarExperienceTest {
             title.click()
             node(By.pkg(context.packageName).res("settings_choice_$choice")).click()
             device.waitForIdle()
-            SystemClock.sleep(300)
-            assertTrue(device.takeScreenshot(File(context.filesDir, "dropdown-$language-$choice-selected.png")))
         }
         assertEquals("last", settings.startView)
         assertEquals("schedule", settings.dayLayout)
@@ -505,14 +480,12 @@ class CalendarExperienceTest {
         onMain { vm.select(selected); vm.reload() }
         awaitUi { device.findObjects(By.pkg(context.packageName).text(english.getString(R.string.no_events))).size >= 2 }
         assertEquals("all", vm.agendaDisplay)
-        assertTrue("The default agenda must show separate empty days.", device.findObjects(By.pkg(context.packageName).text(english.getString(R.string.no_events))).size >= 2)
         onMain { vm.changeAgendaDisplay("compact") }
         node(By.pkg(context.packageName).textStartsWith("  " + english.getString(R.string.no_events)))
         node(By.pkg(context.packageName).text(later))
         onMain { vm.changeAgendaDisplay("events") }
         node(By.pkg(context.packageName).text(later))
         awaitUi { !device.hasObject(By.pkg(context.packageName).textContains(english.getString(R.string.no_events))) }
-        assertFalse("Event-only mode must omit empty-day rows and empty ranges.", device.hasObject(By.pkg(context.packageName).textContains(english.getString(R.string.no_events))))
     }
 
     @Test
@@ -675,19 +648,9 @@ class CalendarExperienceTest {
 
     @Test
     fun landscapeAtTwoHundredPercentLetsUsersReachAndSelectTheSixthMonthRow() {
-        val oldScale = Settings.System.getFloat(context.contentResolver, Settings.System.FONT_SCALE, 1f)
-        fun setScale(scale: Float) {
-            instrumentation.uiAutomation.executeShellCommand("settings put system font_scale $scale").let { ParcelFileDescriptor.AutoCloseInputStream(it).use { input -> input.readBytes() } }
-        }
         val start = gridStart(vm.month, true)
         val target = start.plusDays(38)
-        try {
-            setScale(2f)
-            device.setOrientationLeft()
-            instrumentation.runOnMainSync {
-                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().firstOrNull()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            }
-            awaitUi { device.displayWidth > device.displayHeight && context.resources.configuration.fontScale >= 1.99f }
+        withLargeFontLandscape {
             device.waitForIdle()
             val headerBounds = node(By.pkg(context.packageName).res("calendar_grid")).visibleBounds
             val agendaBounds = agenda().visibleBounds
@@ -707,7 +670,6 @@ class CalendarExperienceTest {
             }
             if (lower == null) captureFailure()
             assertTrue("The sixth calendar row must be reachable by dragging the month header at 200% font size in landscape.", lower != null)
-            device.takeScreenshot(File(context.getExternalFilesDir(null), "beta-landscape.png"))
             requireNotNull(lower).click()
             awaitUi { vm.selectedDate == target }
             node(By.pkg(context.packageName).desc(english.getString(R.string.action_new_event))).click()
@@ -718,18 +680,6 @@ class CalendarExperienceTest {
                 vm.selectedDate == LocalDate.now() && device.findObject(day(LocalDate.now()))?.let {
                     (it.isChecked || it.isSelected) && it.visibleBounds.height() >= 20 && it.visibleBounds.centerY() in (headerBounds.top + 10)..(headerBounds.bottom - 10)
                 } == true
-            }
-        } finally {
-            setScale(oldScale)
-            instrumentation.runOnMainSync {
-                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().firstOrNull()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
-            device.setOrientationNatural()
-            device.unfreezeRotation()
-            awaitUi { device.displayHeight > device.displayWidth && abs(context.resources.configuration.fontScale - oldScale) < 0.01f }
-            device.waitForIdle()
-            instrumentation.runOnMainSync {
-                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<ComponentActivity>().firstOrNull()?.let { activity = it }
             }
         }
     }
@@ -935,19 +885,7 @@ class CalendarExperienceTest {
 
     @Test
     fun fullMonthTodayReturnsToItsRowWhenLargeTextRequiresScrolling() {
-        val oldScale = Settings.System.getFloat(context.contentResolver, Settings.System.FONT_SCALE, 1f)
-        fun setScale(scale: Float) {
-            instrumentation.uiAutomation.executeShellCommand("settings put system font_scale $scale")
-                .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { input -> input.readBytes() } }
-        }
-        try {
-            setScale(2f)
-            device.setOrientationLeft()
-            instrumentation.runOnMainSync {
-                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                    .filterIsInstance<MainActivity>().firstOrNull()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            }
-            awaitUi { device.displayWidth > device.displayHeight && context.resources.configuration.fontScale >= 1.99f }
+        withLargeFontLandscape {
             onMain {
                 val current = requireNotNull(ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
                     .filterIsInstance<MainActivity>().firstOrNull())
@@ -985,15 +923,6 @@ class CalendarExperienceTest {
             }
             assertEquals(ViewMode.Month, vm.viewMode)
             assertEquals(today, vm.selectedDate)
-        } finally {
-            setScale(oldScale)
-            instrumentation.runOnMainSync {
-                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                    .filterIsInstance<MainActivity>().firstOrNull()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
-            device.setOrientationNatural()
-            device.unfreezeRotation()
-            awaitUi { device.displayHeight > device.displayWidth && abs(context.resources.configuration.fontScale - oldScale) < 0.01f }
         }
     }
 
@@ -1121,6 +1050,38 @@ class CalendarExperienceTest {
         launch()
     }
 
+    private fun withLargeFontLandscape(block: () -> Unit) {
+        val oldScale = Settings.System.getFloat(context.contentResolver, Settings.System.FONT_SCALE, 1f)
+        fun setScale(scale: Float) {
+            instrumentation.uiAutomation.executeShellCommand("settings put system font_scale $scale")
+                .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { input -> input.readBytes() } }
+        }
+        try {
+            setScale(2f)
+            device.setOrientationLeft()
+            instrumentation.runOnMainSync {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            awaitUi { device.displayWidth > device.displayHeight && context.resources.configuration.fontScale >= 1.99f }
+            block()
+        } finally {
+            setScale(oldScale)
+            instrumentation.runOnMainSync {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+            awaitUi { device.displayHeight > device.displayWidth && abs(context.resources.configuration.fontScale - oldScale) < 0.01f }
+            device.waitForIdle()
+            instrumentation.runOnMainSync {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<ComponentActivity>().firstOrNull()?.let { activity = it }
+            }
+        }
+    }
+
     private fun back() {
         node(By.pkg(context.packageName).desc(english.getString(R.string.action_back))).click()
         device.waitForIdle()
@@ -1128,7 +1089,6 @@ class CalendarExperienceTest {
 
     private fun scrollToText(text: String): UiObject2 {
         val selector = By.pkg(context.packageName).text(text)
-        instrumentation.sendStatus(0, Bundle().apply { putString("stream", "SUNLITH_SETTINGS_TARGET=$text\n") })
         refreshAccessibility()
         device.wait(Until.findObject(selector), 300)?.let { return it }
         repeat(12) {

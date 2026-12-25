@@ -7,9 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.job.JobInfo
 import android.app.job.JobScheduler
-import android.app.job.JobWorkItem
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -36,12 +34,9 @@ import io.github.sunsind.sunlith.system.SettingsStore
 import io.github.sunsind.sunlith.ui.Screen
 import io.github.sunsind.sunlith.ui.SunlithViewModel
 import io.github.sunsind.sunlith.ui.ViewMode
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.URI
-import java.security.cert.Certificate
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
@@ -302,7 +297,8 @@ class SchoolNotificationsFixtureTest {
     @Test fun changedAbsenceNoticePostsTheAffectedClassAndPreservesItsSavedDetail() = fixtureTest {
         val portal = PortalFixture()
         val current = connect(portal)
-        current.setNotifications(SchoolNotificationPreferences(enabled = true, categories = setOf(SchoolAlert.TEACHER_ABSENCES)))
+        current.setNotificationsEnabled(true)
+        SchoolAlert.entries.filter { it != SchoolAlert.TEACHER_ABSENCES }.forEach { current.setCategory(it, false) }
         portal.absent = true
         portal.notice = "Synthetic original notice"
         current.refresh()
@@ -448,7 +444,8 @@ class SchoolNotificationsFixtureTest {
     @Test fun backgroundSyncRetriesABriefOutageOnceAndNeverRetriesSignIn() = fixtureTest {
         val portal = PortalFixture()
         val current = connect(portal)
-        current.setNotifications(SchoolNotificationPreferences(true, setOf(SchoolAlert.CONNECTION_PROBLEMS)))
+        current.setNotificationsEnabled(true)
+        SchoolAlert.entries.filter { it != SchoolAlert.CONNECTION_PROBLEMS }.forEach { current.setCategory(it, false) }
         val before = SchoolStore(context).load()!!
         portal.room = "B200"
         portal.failNext.set(1)
@@ -558,7 +555,8 @@ class SchoolNotificationsFixtureTest {
     @Test fun heldRemovalNotifiesOnceSurvivesRestartAndRequiresExplicitApply() = fixtureTest {
         val portal = PortalFixture()
         var current = connect(portal)
-        current.setNotifications(SchoolNotificationPreferences(true, setOf(SchoolAlert.REMOVED_CLASSES)))
+        current.setNotificationsEnabled(true)
+        SchoolAlert.entries.filter { it != SchoolAlert.REMOVED_CLASSES }.forEach { current.setCategory(it, false) }
         val before = SchoolStore(context).load()!!
         portal.empty = true
         current.refresh()
@@ -891,30 +889,6 @@ class SchoolNotificationsFixtureTest {
             }
             return FakeConnection(uri, body)
         }
-    }
-
-    private class FakeConnection(uri: URI, private val body: String, private val status: Int = 200) : HttpsURLConnection(uri.toURL()) {
-        override fun getResponseCode() = status
-        override fun getContentType() = "application/json"
-        override fun getContentLengthLong() = body.toByteArray(Charsets.UTF_8).size.toLong()
-        override fun getInputStream() = ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
-        override fun getOutputStream() = ByteArrayOutputStream()
-        override fun disconnect() {}
-        override fun usingProxy() = false
-        override fun connect() {}
-        override fun getCipherSuite() = "SYNTHETIC"
-        override fun getLocalCertificates(): Array<Certificate>? = null
-        override fun getServerCertificates(): Array<Certificate> = emptyArray()
-    }
-
-    private class MemoryJobScheduler : JobScheduler() {
-        private val jobs = mutableMapOf<Int, JobInfo>()
-        @Synchronized override fun schedule(job: JobInfo): Int { jobs[job.id] = job; return RESULT_SUCCESS }
-        override fun enqueue(job: JobInfo, work: JobWorkItem) = schedule(job)
-        @Synchronized override fun cancel(jobId: Int) { jobs.remove(jobId) }
-        @Synchronized override fun cancelAll() { jobs.clear() }
-        @Synchronized override fun getAllPendingJobs(): List<JobInfo> = jobs.values.toList()
-        @Synchronized override fun getPendingJob(jobId: Int): JobInfo? = jobs[jobId]
     }
 
     private companion object {

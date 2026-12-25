@@ -46,7 +46,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
@@ -76,7 +75,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -132,10 +130,15 @@ data class EditorState(
 
     fun problem(writable: List<DeviceCalendar>): Int? = when {
         title.isBlank() -> R.string.editor_need_title
+        CalendarDates.textTooLong(title.trim(), resolvedDescription(), location.trim()) -> R.string.editor_too_long
         endInvalid() -> R.string.editor_end_before_start
         calendarId == null || writable.none { it.id == calendarId } -> R.string.editor_need_calendar
         else -> null
     }
+
+    private fun resolvedDescription(): String = originalDraft?.takeIf {
+        notes == TodoMarker.strip(it.description) && todo == TodoMarker.has(it.description)
+    }?.description ?: TodoMarker.set(notes, todo)
 
     fun toDraft(zone: ZoneId): EventDraft {
         val original = originalDraft?.let { from(it, zone) }
@@ -144,8 +147,7 @@ data class EditorState(
             endDate == original.endDate && endTime == original.endTime
         return EventDraft(
             id = id, calendarId = calendarId ?: error("No calendar"), title = title.trim(),
-            description = if (original != null && notes == original.notes && todo == original.todo)
-                originalDraft!!.description else TodoMarker.set(notes, todo),
+            description = resolvedDescription(),
             location = location.trim(),
             startMillis = if (timingUnchanged) originalDraft!!.startMillis else startMillis(zone),
             endMillis = if (timingUnchanged) originalDraft!!.endMillis else endMillis(zone), allDay = allDay,
@@ -433,7 +435,7 @@ private fun RepeatChooser(state: EditorState, vm: SunlithViewModel, f: Formats) 
     Box {
         EditorRow(Icons.Outlined.Repeat, onClick = { open = true }) {
             Column(Modifier.weight(1f)) {
-                Text(f.repeat(state.rrule), style = MaterialTheme.typography.bodyLarge)
+                Text(f.repeat(state.rrule, state.allDay), style = MaterialTheme.typography.bodyLarge)
                 if (state.rrule != null && RepeatPreset.match(state.rrule) == null) {
                     Text(stringResource(R.string.editor_custom_kept), color = p.muted, style = MaterialTheme.typography.bodySmall)
                 }
@@ -444,7 +446,7 @@ private fun RepeatChooser(state: EditorState, vm: SunlithViewModel, f: Formats) 
                 DropdownMenuItem(text = { Text(stringResource(preset.label)) }, onClick = { open = false; vm.updateEditor { it.copy(rrule = preset.rule) } })
             }
             if (originalCustom != null) {
-                DropdownMenuItem(text = { Text(stringResource(R.string.repeat_keep_custom, f.repeat(originalCustom))) }, onClick = { open = false; vm.updateEditor { it.copy(rrule = originalCustom) } })
+                DropdownMenuItem(text = { Text(stringResource(R.string.repeat_keep_custom, f.repeat(originalCustom, state.allDay))) }, onClick = { open = false; vm.updateEditor { it.copy(rrule = originalCustom) } })
             }
         }
     }
@@ -466,7 +468,7 @@ private fun DateTimeRow(label: String, date: String, time: String?, error: Boole
 @Composable
 private fun PickerText(text: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
     Box(
-        modifier.heightIn(min = 48.dp).clip8().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
+        modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) { Text(text, color = color, style = MaterialTheme.typography.bodyLarge) }
 }
@@ -554,5 +556,3 @@ private fun TimePick(initial: LocalTime, is24: Boolean, onDismiss: () -> Unit, o
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
-
-fun Modifier.clip8(): Modifier = this.then(Modifier.clip(RoundedCornerShape(8.dp)))

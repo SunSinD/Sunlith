@@ -32,7 +32,7 @@ internal object SchoolCalendarPresentation {
                 val written = writer.writtenValues(record.calendarId, entry)
                 row != null && event.calendarId == record.calendarId &&
                     SchoolCalendarWriter.identity(entry, record.calendarId, row, context.packageName) &&
-                    CONTENT_COLUMNS.all { written[it] == row[it] } &&
+                    SchoolCalendarWriter.USER_COLUMNS.all { written[it] == row[it] } &&
                     listOf(Events.ORIGINAL_ID, Events.ORIGINAL_SYNC_ID, Events.ORIGINAL_INSTANCE_TIME).all { row[it].isNullOrBlank() } &&
                     row[Events.HAS_ATTENDEE_DATA] != "1" &&
                     event.title == row[Events.TITLE].orEmpty() && event.description == row[Events.DESCRIPTION].orEmpty() &&
@@ -50,8 +50,4 @@ internal object SchoolCalendarPresentation {
             })
         }
     }
-
-    private val CONTENT_COLUMNS = listOf(Events.TITLE, Events.DESCRIPTION, Events.EVENT_LOCATION,
-        Events.DTSTART, Events.DTEND, Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.RRULE, Events.RDATE,
-        Events.EXRULE, Events.EXDATE, Events.DURATION, Events.STATUS)
 }

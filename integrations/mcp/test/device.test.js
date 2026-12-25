@@ -95,7 +95,7 @@ test('deadline covers stalled HTTPS responses and a stalled TLS handshake', asyn
 });
 
 test('remote errors are useful but never echo server text, addresses or authorization', async t => {
-  for (const [status, code, expected] of [[400, 'INVALID_REQUEST', /times, recurrence/], [401, 'UNAUTHORIZED', /Pair/], [403, 'READ_ONLY', /read-only/], [404, 'NOT_FOUND', /not found/], [409, 'STALE_ETAG', /latest etag/], [409, 'SERIES_SCOPE_REQUIRED', /whole series/], [413, 'PAYLOAD_TOO_LARGE', /too large/], [503, 'UNAVAILABLE', /unavailable/]]) {
+  for (const [status, code, expected] of [[400, 'bad_request', /times, recurrence/], [401, 'unauthorized', /Pair/], [403, 'calendar_not_allowed', /not allowed/], [404, 'not_found', /not found/], [409, 'revision_mismatch', /latest etag/], [409, 'operation_conflict', /operationId/], [422, 'blocked', /cannot safely change/], [429, 'rate_limited', /Wait briefly/], [413, 'too_large', /too large/], [503, 'permission_missing', /Calendar access/], [500, 'internal', /could not complete/]]) {
     const device = await fixture(t, (_, res) => { res.statusCode = status; res.end(JSON.stringify({ error: { code, message: `Bearer ${token} https://10.1.2.3` } })); });
     await assert.rejects(callDevice(device.config, 'get_current_time'), error => {
       assert.match(error.message, expected);
@@ -103,10 +103,6 @@ test('remote errors are useful but never echo server text, addresses or authoriz
       assert.equal(error.message.includes('10.1.2.3'), false);
       return true;
     });
-  }
-  for (const [status, code, expected] of [[400, 'bad_request', /times, recurrence/], [401, 'unauthorized', /Pair/], [403, 'calendar_not_allowed', /not allowed/], [404, 'not_found', /not found/], [409, 'revision_mismatch', /latest etag/], [409, 'operation_conflict', /operationId/], [422, 'blocked', /cannot safely change/], [429, 'rate_limited', /Wait briefly/], [413, 'too_large', /too large/], [503, 'permission_missing', /Calendar access/], [500, 'internal', /could not complete/]]) {
-    const device = await fixture(t, (_, res) => { res.statusCode = status; res.end(JSON.stringify({ error: { code, message: token } })); });
-    await assert.rejects(callDevice(device.config, 'get_current_time'), error => { assert.match(error.message, expected); assert.equal(error.message.includes(token), false); return true; });
   }
   const blocked = await fixture(t, (_, res) => { res.statusCode = 422; res.end(JSON.stringify({ error: { code: 'blocked', reason: 'guests', message: token } })); });
   await assert.rejects(callDevice(blocked.config, 'get_current_time'), /has guests/);

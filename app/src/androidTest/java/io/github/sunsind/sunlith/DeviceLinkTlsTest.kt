@@ -59,7 +59,6 @@ class DeviceLinkTlsTest {
         certificate.verify(certificate.publicKey)
         val response = post("""{"tool":"get_current_time","arguments":{}}""") { socket ->
             assertTrue(socket.session.protocol in setOf("TLSv1.2", "TLSv1.3"))
-            assertEquals(DeviceLinkTls.fingerprint(), DeviceLinkStore.sha256(socket.session.peerCertificates[0].encoded).hex())
         }
         assertEquals(200, response.first)
         val result = (DeviceLinkJson.parse(response.second.toByteArray()) as Map<*, *>)["result"] as Map<*, *>

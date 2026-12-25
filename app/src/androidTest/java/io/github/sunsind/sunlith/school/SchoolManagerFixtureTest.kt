@@ -29,16 +29,15 @@ import io.github.sunsind.sunlith.R
 import io.github.sunsind.sunlith.data.CalendarRepository
 import io.github.sunsind.sunlith.data.EditBlockReason
 import io.github.sunsind.sunlith.data.EventDraft
+import io.github.sunsind.sunlith.insertLocalCalendar
+import io.github.sunsind.sunlith.localCalendarUri
 import io.github.sunsind.sunlith.requireEmulator
 import io.github.sunsind.sunlith.system.AppRefresh
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.net.SocketException
 import java.net.UnknownHostException
-import java.security.cert.Certificate
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
@@ -116,20 +115,7 @@ class SchoolManagerFixtureTest {
         }
         check(context.getSystemService(JobScheduler::class.java) === scheduler)
         account = fixtureId
-        val values = ContentValues().apply {
-            put(Calendars.ACCOUNT_NAME, account)
-            put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
-            put(Calendars.NAME, account)
-            put(Calendars.CALENDAR_DISPLAY_NAME, "School manager synthetic fixture")
-            put(Calendars.OWNER_ACCOUNT, account)
-            put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER)
-            put(Calendars.VISIBLE, 1)
-            put(Calendars.SYNC_EVENTS, 1)
-            put(Calendars.CALENDAR_TIME_ZONE, zone.id)
-            put(Calendars.ALLOWED_REMINDERS, "1")
-            put(Calendars.MAX_REMINDERS, 5)
-        }
-        calendar = ContentUris.parseId(context.contentResolver.insert(calendarUri(), values)!!)
+        calendar = insertLocalCalendar(context, account, "School manager synthetic fixture", account, timeZone = zone.id, color = null)
         check(context.getSharedPreferences("sunlith_ui", Context.MODE_PRIVATE).edit().putLong("last_calendar", calendar).commit())
         portal = PortalFixture()
     }
@@ -150,7 +136,7 @@ class SchoolManagerFixtureTest {
                 }
             }
         } finally {
-            if (calendar >= 0) context.contentResolver.delete(ContentUris.withAppendedId(calendarUri(), calendar), null, null)
+            if (calendar >= 0) context.contentResolver.delete(localCalendarUri(calendar, account), null, null)
             if (::base.isInitialized) synchronized(preferenceNames) { preferenceNames.toList() }.forEach { name ->
                 check(base.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit())
                 check(base.deleteSharedPreferences(name))
@@ -195,7 +181,7 @@ class SchoolManagerFixtureTest {
         assertTrue(durableRecord().initialized)
         assertTrue(manager.state.value.notifications.enabled)
         assertEquals(1, manager.state.value.eventCount)
-        assertTrue(schoolNotifications().isEmpty())
+        assertSchoolQuiet()
     }
 
     @Test fun exactLegacyClassRemainsUnchangedUntilManagerAppliesPendingLink() = fixtureTest {
@@ -308,7 +294,7 @@ class SchoolManagerFixtureTest {
             SchoolPortalClient(address, language) { uri ->
                 if (rejectNextSession && uri.path.endsWith("infoMFA")) {
                     rejectNextSession = false
-                    FakeConnection(uri, "<html>Unauthorized</html>", 401, null, "text/html")
+                    FakeConnection(uri, "<html>Unauthorized</html>", 401, "text/html")
                 } else portal.open(uri)
             }
         }
@@ -370,7 +356,8 @@ class SchoolManagerFixtureTest {
         val success = manager.state.value.lastSuccessMillis
         val preferences = SchoolNotificationPreferences(enabled = true, categories = SchoolAlert.entries.toSet() - SchoolAlert.CONNECTION_PROBLEMS)
 
-        manager.setNotifications(preferences)
+        manager.setNotificationsEnabled(true)
+        manager.setCategory(SchoolAlert.CONNECTION_PROBLEMS, false)
         assertEquals(preferences, manager.state.value.notifications)
         assertEquals(SchoolError.INVALID_DATA, manager.state.value.error)
         manager.setNotificationsEnabled(false)
@@ -596,9 +583,9 @@ class SchoolManagerFixtureTest {
         val owned = durableRecord().ledger.single()
         val schoolBefore = providerBytes(owned.rowId)
         val personalBefore = providerBytes(personal)
-        context.contentResolver.update(calendarUri(), ContentValues().apply {
+        context.contentResolver.update(localCalendarUri(calendar, account), ContentValues().apply {
             put(Calendars.NAME, "$account-renamed")
-        }, "${Calendars._ID}=?", arrayOf(calendar.toString()))
+        }, null, null)
 
         manager.disconnect(true)
 
@@ -641,9 +628,6 @@ class SchoolManagerFixtureTest {
         portal.agenda = JSONArray((0 until 6).map { agendaJson("class-$it", day.plusDays(it.toLong())) }).toString()
         startManager(); connect()
         manager.setNotificationsEnabled(true)
-        suspend fun awaitNotice(tag: String, present: Boolean) = withTimeout(TIMEOUT) {
-            while (schoolNotifications().any { it.tag == tag } != present) kotlinx.coroutines.delay(25)
-        }
         var fingerprint: String? = null
         repeat(2) {
             portal.agenda = "[{}]"
@@ -729,7 +713,7 @@ class SchoolManagerFixtureTest {
         assertTrue(durableRecord().baseline.single { it.date == historical }.teacherAbsent)
         val expected = SchoolTerm("NEXT", "Synthetic NEXT term", portal.termFrom, portal.termTo).mondays()
         assertEquals(expected.map { "DateDebut=${wire(it)}" }, portal.calls.filter { it.path.endsWith("coursAnnules") }.map { it.query })
-        assertTrue(schoolNotifications().isEmpty())
+        assertSchoolQuiet()
         portal.calls.clear()
         manager.refresh()
         assertNull(manager.state.value.error)
@@ -752,7 +736,7 @@ class SchoolManagerFixtureTest {
         manager.refresh()
         assertNull(manager.state.value.error)
         assertEquals(1, manager.state.value.eventCount)
-        assertTrue(schoolNotifications().any { it.tag == "school-changes" })
+        awaitNotice("school-changes", true)
     }
 
     @Test fun aNewTermReleasesOldHistoryWithoutDeletingOrRewritingIt() = fixtureTest {
@@ -1070,13 +1054,20 @@ class SchoolManagerFixtureTest {
         timeZone = zone.id, reminderMinutes = if (exactTime) emptyList() else listOf(10),
     ))
 
-    private fun calendarUri() = Calendars.CONTENT_URI.buildUpon()
-        .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
-        .appendQueryParameter(Calendars.ACCOUNT_NAME, account)
-        .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL).build()
-
     private fun schoolNotifications() = base.getSystemService(NotificationManager::class.java).activeNotifications
         .filter { it.tag in setOf("school-changes", "school-connection", "school-review") }
+
+    private suspend fun awaitNotice(tag: String, present: Boolean) = withTimeout(TIMEOUT) {
+        while (schoolNotifications().any { it.tag == tag } != present) delay(25)
+    }
+
+    private suspend fun assertSchoolQuiet() {
+        val until = android.os.SystemClock.elapsedRealtime() + 500
+        do {
+            assertTrue("No school notification should be delivered", schoolNotifications().isEmpty())
+            delay(25)
+        } while (android.os.SystemClock.elapsedRealtime() < until)
+    }
 
     private fun providerBytes(id: Long): ByteArray {
         fun rows(uri: Uri, selection: String? = null): List<List<Pair<String, String?>>> =
@@ -1167,7 +1158,7 @@ class SchoolManagerFixtureTest {
             }
             val waiting = nextGate.get()
             val gate = if (waiting != null && uri.path.endsWith(waiting.endpoint) && nextGate.compareAndSet(waiting, null)) waiting else null
-            return FakeConnection(uri, body, status, gate)
+            return GatedFakeConnection(uri, body, status, gate)
         }
     }
 
@@ -1184,29 +1175,8 @@ class SchoolManagerFixtureTest {
         fun release() { released.countDown() }
     }
 
-    private class FakeConnection(uri: URI, private val body: String, private val status: Int, private val gate: NetworkGate?,
-        private val mime: String = "application/json") : HttpsURLConnection(uri.toURL()) {
-        override fun getResponseCode(): Int { gate?.block(); return status }
-        override fun getContentType() = mime
-        override fun getContentLengthLong() = body.toByteArray(Charsets.UTF_8).size.toLong()
-        override fun getInputStream() = ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
-        override fun getOutputStream() = ByteArrayOutputStream()
-        override fun disconnect() {}
-        override fun usingProxy() = false
-        override fun connect() {}
-        override fun getCipherSuite() = "SYNTHETIC"
-        override fun getLocalCertificates(): Array<Certificate>? = null
-        override fun getServerCertificates(): Array<Certificate> = emptyArray()
-    }
-
-    private class MemoryJobScheduler : JobScheduler() {
-        private val jobs = mutableMapOf<Int, JobInfo>()
-        @Synchronized override fun schedule(job: JobInfo): Int { jobs[job.id] = job; return RESULT_SUCCESS }
-        override fun enqueue(job: JobInfo, work: JobWorkItem) = schedule(job)
-        @Synchronized override fun cancel(jobId: Int) { jobs.remove(jobId) }
-        @Synchronized override fun cancelAll() { jobs.clear() }
-        @Synchronized override fun getAllPendingJobs(): List<JobInfo> = jobs.values.toList()
-        @Synchronized override fun getPendingJob(jobId: Int): JobInfo? = jobs[jobId]
+    private class GatedFakeConnection(uri: URI, body: String, status: Int, private val gate: NetworkGate?) : FakeConnection(uri, body, status) {
+        override fun getResponseCode(): Int { gate?.block(); return super.getResponseCode() }
     }
 
     private companion object {
@@ -1218,4 +1188,14 @@ class SchoolManagerFixtureTest {
         val TEACHERS = listOf("Marie-Ève Tremblay-Gagnon", "Jean-François Bélanger", "Geneviève Ouellet-Côté", "Stéphane Bérubé", "Nathalie Lévesque", "François-Xavier Thériault")
         val ROOMS = listOf("C-2.14 Laboratoire d'électronique", "A-1.07", "B-3.22 Salle de classe", "E-0.45 Laboratoire de télécommunications")
     }
+}
+
+internal class MemoryJobScheduler : JobScheduler() {
+    private val jobs = mutableMapOf<Int, JobInfo>()
+    @Synchronized override fun schedule(job: JobInfo): Int { jobs[job.id] = job; return RESULT_SUCCESS }
+    override fun enqueue(job: JobInfo, work: JobWorkItem) = schedule(job)
+    @Synchronized override fun cancel(jobId: Int) { jobs.remove(jobId) }
+    @Synchronized override fun cancelAll() { jobs.clear() }
+    @Synchronized override fun getAllPendingJobs(): List<JobInfo> = jobs.values.toList()
+    @Synchronized override fun getPendingJob(jobId: Int): JobInfo? = jobs[jobId]
 }

@@ -62,24 +62,16 @@ class CalendarRepository(context: Context) {
         val ids = calendarIds.toList()
         val withAlarms = mutableSetOf<Long>()
         val rows = resolver.query(uri,
-            arrayOf(Instances.EVENT_ID, Instances.CALENDAR_ID, Instances.TITLE, Instances.DESCRIPTION,
-                Instances.EVENT_LOCATION, Instances.BEGIN, Instances.END, Instances.ALL_DAY,
-                Instances.EVENT_TIMEZONE, Instances.RRULE, Instances.DISPLAY_COLOR, Instances.CALENDAR_DISPLAY_NAME, Instances.HAS_ALARM),
+            INSTANCE_PROJECTION + Instances.HAS_ALARM,
             "${Instances.CALENDAR_ID} IN (${ids.joinToString(",") { "?" }}) AND (${Instances.STATUS} IS NULL OR ${Instances.STATUS} != ?)",
             (ids.map(Long::toString) + Events.STATUS_CANCELED.toString()).toTypedArray(),
             "${Instances.BEGIN} ASC, ${Instances.END} ASC, ${Instances.TITLE} COLLATE NOCASE ASC",
         )?.use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
-                    val id = cursor.long(Instances.EVENT_ID)
-                    if (cursor.int(Instances.HAS_ALARM) != 0) withAlarms += id
-                    add(CalendarEvent(
-                        id, cursor.long(Instances.CALENDAR_ID),
-                        cursor.string(Instances.TITLE), cursor.string(Instances.DESCRIPTION),
-                        cursor.string(Instances.EVENT_LOCATION), cursor.long(Instances.BEGIN), cursor.long(Instances.END),
-                        cursor.int(Instances.ALL_DAY) != 0, cursor.string(Instances.EVENT_TIMEZONE).ifBlank { TimeZone.getDefault().id },
-                        cursor.optional(Instances.RRULE), cursor.int(Instances.DISPLAY_COLOR), cursor.string(Instances.CALENDAR_DISPLAY_NAME),
-                    ))
+                    val event = cursor.instanceEvent()
+                    if (cursor.int(Instances.HAS_ALARM) != 0) withAlarms += event.id
+                    add(event)
                 }
             }
         } ?: emptyList()
@@ -118,12 +110,12 @@ class CalendarRepository(context: Context) {
     /** Tags only the description; timing, recurrence, attendees and reminders are never rewritten. */
     fun setTodo(id: Long, enabled: Boolean) {
         checkWrite()
-        val expected = revision(id) ?: error("This event no longer exists.")
-        require(editBlockReason(id) == null) { "This event cannot be edited here. Open it in your existing calendar app." }
+        val expected = revision(id) ?: throw UserError(R.string.error_event_gone, "This event no longer exists.")
+        require(editBlockReason(id) == null) { throw UserError(R.string.error_event_edit, "This event cannot be edited here. Open it in your existing calendar app.") }
         val description = expected[Events.DESCRIPTION].orEmpty()
         val updated = TodoMarker.set(description, enabled)
         if (description == updated) return
-        require(updated.length <= 100_000) { "The event details are too long." }
+        require(updated.length <= 100_000) { throw UserError(R.string.editor_too_long, "The event details are too long.") }
         resolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(
             revisionAssert(id, expected),
             ContentProviderOperation.newUpdate(ContentUris.withAppendedId(Events.CONTENT_URI, id))
@@ -168,22 +160,15 @@ class CalendarRepository(context: Context) {
             ContentUris.appendId(it, now + span)
         }.build()
         val occurrences = resolver.query(uri,
-            arrayOf(Instances.EVENT_ID, Instances.CALENDAR_ID, Instances.TITLE, Instances.DESCRIPTION,
-                Instances.EVENT_LOCATION, Instances.BEGIN, Instances.END, Instances.ALL_DAY,
-                Instances.EVENT_TIMEZONE, Instances.RRULE, Instances.DISPLAY_COLOR, Instances.CALENDAR_DISPLAY_NAME),
+            INSTANCE_PROJECTION,
             "${Instances.CALENDAR_ID} IN (${ids.joinToString(",") { "?" }}) AND " +
                 "(${Instances.STATUS} IS NULL OR ${Instances.STATUS} != ?) AND ${Instances.DESCRIPTION} LIKE ?",
             args, "${Instances.BEGIN} ASC",
         )?.use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
-                    val description = cursor.string(Instances.DESCRIPTION)
-                    if (TodoMarker.has(description)) add(CalendarEvent(
-                        cursor.long(Instances.EVENT_ID), cursor.long(Instances.CALENDAR_ID), cursor.string(Instances.TITLE), description,
-                        cursor.string(Instances.EVENT_LOCATION), cursor.long(Instances.BEGIN), cursor.long(Instances.END),
-                        cursor.int(Instances.ALL_DAY) != 0, cursor.string(Instances.EVENT_TIMEZONE).ifBlank { TimeZone.getDefault().id },
-                        cursor.optional(Instances.RRULE), cursor.int(Instances.DISPLAY_COLOR), cursor.string(Instances.CALENDAR_DISPLAY_NAME),
-                    ))
+                    val event = cursor.instanceEvent()
+                    if (event.todo) add(event)
                 }
             }
         }.orEmpty()
@@ -225,7 +210,7 @@ class CalendarRepository(context: Context) {
 
     /** Updates only if the provider row still matches [expected] (see [revision]); the check and update share one provider batch. */
     internal fun updateIfUnchanged(draft: EventDraft, expected: Map<String, String?>): Long {
-        requireNotNull(draft.id) { "This event no longer exists." }
+        requireNotNull(draft.id) { throw UserError(R.string.error_event_gone, "This event no longer exists.") }
         return save(draft, null, expected)
     }
 
@@ -233,23 +218,23 @@ class CalendarRepository(context: Context) {
         checkWrite()
         CalendarDates.validate(draft)
         writableCalendar(draft.calendarId)
-        val original = draft.id?.let { readStored(it) ?: error("This event no longer exists.") }
-        val currentRevision = draft.id?.let { revision(it) ?: error("This event no longer exists.") }
+        val original = draft.id?.let { readStored(it) ?: throw UserError(R.string.error_event_gone, "This event no longer exists.") }
+        val currentRevision = draft.id?.let { revision(it) ?: throw UserError(R.string.error_event_gone, "This event no longer exists.") }
         if (draft.id != null && currentRevision != null) require(!SchoolOwnership.isManaged(context, draft.id, currentRevision)) {
-            context.getString(R.string.school_sync_managed_event)
+            throw UserError(R.string.school_sync_managed_event, "This event follows your school schedule. Refresh it from School schedule.")
         }
         if (original != null) {
-            require(original.invalidReason == null) { original.invalidReason.orEmpty() }
+            require(original.invalidReason == null) { throw UserError(R.string.error_event_edit, original.invalidReason.orEmpty()) }
             writableCalendar(original.draft.calendarId)
             require(original.originalId == null && original.originalSyncId == null && original.originalInstanceTime == null) {
-                "Editing a single occurrence is not supported yet. Open the series in your existing calendar app."
+                throw UserError(R.string.error_edit_occurrence, "Editing a single occurrence is not supported yet. Open the series in your existing calendar app.")
             }
-            require(original.draft.calendarId == draft.calendarId) { "Moving an existing event between calendars is not supported yet." }
+            require(original.draft.calendarId == draft.calendarId) { throw UserError(R.string.error_move_event, "Moving an existing event between calendars is not supported yet.") }
             require(!hasAttendees(draft.id!!)) {
-                "Edit meetings with guests in your existing calendar app so you can review invitation updates."
+                throw UserError(R.string.error_edit_guests, "Edit meetings with guests in your existing calendar app so you can review invitation updates.")
             }
             require(original.exdate.isNullOrBlank() && original.rdate.isNullOrBlank() && original.exrule.isNullOrBlank() && !hasExceptions(draft.id!!)) {
-                "This series has exceptions. Edit it in your existing calendar app to preserve them."
+                throw UserError(R.string.error_edit_exceptions, "This series has exceptions. Edit it in your existing calendar app to preserve them.")
             }
         }
         val minutes = draft.reminderMinutes.distinct().sorted()
@@ -258,9 +243,9 @@ class CalendarRepository(context: Context) {
         val policy = if (remindersChanged) reminderPolicy(draft.calendarId) else null
         if (remindersChanged) {
             val limits = requireNotNull(policy)
-            require(minutes.size + preservedReminders <= limits.maximumCount) { "This calendar allows at most ${limits.maximumCount} reminders per event." }
-            require(minutes.isEmpty() || limits.alertsAllowed) { "This calendar does not support on-device reminders." }
-            require(minutes.all { it <= limits.maximumMinutes }) { "This calendar supports reminders up to ${limits.maximumMinutes} minutes before an event." }
+            require(minutes.size + preservedReminders <= limits.maximumCount) { throw UserError(R.string.error_reminder_count, "This calendar allows at most %d reminders per event.", limits.maximumCount) }
+            require(minutes.isEmpty() || limits.alertsAllowed) { throw UserError(R.string.error_reminders_unsupported, "This calendar does not support on-device reminders.") }
+            require(minutes.all { it <= limits.maximumMinutes }) { throw UserError(R.string.error_reminder_minutes, "This calendar supports reminders up to %d minutes before an event.", limits.maximumMinutes) }
         }
         val rule = draft.rrule?.takeIf(String::isNotBlank)
         val timingUnchanged = original != null && CalendarDates.timingUnchanged(original.draft, draft)
@@ -322,14 +307,14 @@ class CalendarRepository(context: Context) {
         checkWrite()
         val stored = readStored(id) ?: return
         val currentRevision = revision(id) ?: return
-        require(!SchoolOwnership.isManaged(context, id, currentRevision)) { context.getString(R.string.school_sync_managed_event) }
+        require(!SchoolOwnership.isManaged(context, id, currentRevision)) { throw UserError(R.string.school_sync_managed_event, "This event follows your school schedule. Refresh it from School schedule.") }
         writableCalendar(stored.draft.calendarId)
         require(stored.originalId == null && stored.originalSyncId == null && stored.originalInstanceTime == null) {
-            "Delete this occurrence in your existing calendar app to preserve the repeating series."
+            throw UserError(R.string.error_delete_occurrence, "Delete this occurrence in your existing calendar app to preserve the repeating series.")
         }
-        require(!hasAttendees(id)) { "Delete meetings with guests in your existing calendar app so you can review cancellation messages." }
+        require(!hasAttendees(id)) { throw UserError(R.string.error_delete_guests, "Delete meetings with guests in your existing calendar app so you can review cancellation messages.") }
         require(stored.exdate.isNullOrBlank() && stored.rdate.isNullOrBlank() && stored.exrule.isNullOrBlank() && !hasExceptions(id)) {
-            "This series has exceptions. Delete it in your existing calendar app to preserve them."
+            throw UserError(R.string.error_delete_exceptions, "This series has exceptions. Delete it in your existing calendar app to preserve them.")
         }
         val uri = ContentUris.withAppendedId(Events.CONTENT_URI, id)
         val operations = arrayListOf<ContentProviderOperation>()
@@ -364,8 +349,8 @@ class CalendarRepository(context: Context) {
     }
 
     internal fun writableCalendar(id: Long): DeviceCalendar {
-        val calendar = calendars().firstOrNull { it.id == id } ?: error("This calendar is no longer available.")
-        require(calendar.writable) { "This calendar is read-only." }
+        val calendar = calendars().firstOrNull { it.id == id } ?: throw UserError(R.string.error_calendar_gone, "This calendar is no longer available.")
+        require(calendar.writable) { throw UserError(R.string.error_calendar_read_only, "This calendar is read-only.") }
         return calendar
     }
 
@@ -377,25 +362,12 @@ class CalendarRepository(context: Context) {
             calendarIds.map(Long::toString).toTypedArray(), "${Events.DTSTART} ASC")?.use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
-                    require(size < 50_000) { "This calendar is too large for this operation. Export it from your calendar service." }
+                    require(size < 50_000) { throw UserError(R.string.error_calendar_too_large, "This calendar is too large for this operation. Export it from your calendar service.") }
                     add(readStored(cursor, false))
                 }
             }
         } ?: emptyList()
-        val reminderMap = mutableMapOf<Long, MutableList<Int>>()
-        records.mapNotNull { it.draft.id }.chunked(300).forEach { ids ->
-            resolver.query(Reminders.CONTENT_URI, arrayOf(Reminders.EVENT_ID, Reminders.MINUTES, Reminders.METHOD),
-                "${Reminders.EVENT_ID} IN (${ids.joinToString(",") { "?" }})",
-                ids.map(Long::toString).toTypedArray(), null)?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val method = cursor.int(Reminders.METHOD)
-                    val minutes = cursor.int(Reminders.MINUTES)
-                    if ((method == Reminders.METHOD_ALERT || method == Reminders.METHOD_DEFAULT) && minutes >= 0) {
-                        reminderMap.getOrPut(cursor.long(Reminders.EVENT_ID)) { mutableListOf() }.add(minutes)
-                    }
-                }
-            }
-        }
+        val reminderMap = alertReminders(records.mapNotNull { it.draft.id }.toSet())
         return records.map { it.copy(draft = it.draft.copy(reminderMinutes = reminderMap[it.draft.id].orEmpty())) }
     }
 
@@ -566,6 +538,9 @@ class CalendarRepository(context: Context) {
 
     companion object {
         private const val LOCAL_ACCOUNT = "Sunlith"
+        private val INSTANCE_PROJECTION = arrayOf(Instances.EVENT_ID, Instances.CALENDAR_ID, Instances.TITLE, Instances.DESCRIPTION,
+            Instances.EVENT_LOCATION, Instances.BEGIN, Instances.END, Instances.ALL_DAY,
+            Instances.EVENT_TIMEZONE, Instances.RRULE, Instances.DISPLAY_COLOR, Instances.CALENDAR_DISPLAY_NAME)
         private val STORED_PROJECTION = arrayOf(Events._ID, Events.CALENDAR_ID, Events.TITLE, Events.DESCRIPTION,
             Events.EVENT_LOCATION, Events.DTSTART, Events.DTEND, Events.DURATION, Events.ALL_DAY,
             Events.EVENT_TIMEZONE, Events.RRULE, Events.UID_2445, Events.EXDATE, Events.RDATE, Events.EXRULE,
@@ -581,6 +556,12 @@ internal data class UidMatch(val id: Long, val uid: String, val deleted: Boolean
 
 internal data class SeriesLink(val masterId: Long, val rrule: String?, val originalInstanceTime: Long?, val originalAllDay: Boolean)
 
+private fun Cursor.instanceEvent() = CalendarEvent(
+    long(Instances.EVENT_ID), long(Instances.CALENDAR_ID), string(Instances.TITLE), string(Instances.DESCRIPTION),
+    string(Instances.EVENT_LOCATION), long(Instances.BEGIN), long(Instances.END),
+    int(Instances.ALL_DAY) != 0, string(Instances.EVENT_TIMEZONE).ifBlank { TimeZone.getDefault().id },
+    optional(Instances.RRULE), int(Instances.DISPLAY_COLOR), string(Instances.CALENDAR_DISPLAY_NAME),
+)
 private fun Cursor.string(name: String): String = getColumnIndex(name).let { if (it < 0 || isNull(it)) "" else getString(it) }
 private fun Cursor.optional(name: String): String? = string(name).takeIf(String::isNotBlank)
 private fun Cursor.long(name: String): Long = getColumnIndex(name).let { if (it < 0 || isNull(it)) 0L else getLong(it) }

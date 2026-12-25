@@ -2,17 +2,10 @@ package io.github.sunsind.sunlith
 
 import android.Manifest
 import android.app.Activity
-import android.content.ContentProvider
 import android.content.ContentProviderOperation
 import android.content.ContentUris
-import android.content.ContentResolver
-import android.content.ContentValues
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
-import android.content.pm.ProviderInfo
-import android.database.Cursor
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -190,31 +183,16 @@ class CalendarPerformanceTest {
             synchronized(gates) { gates += gate }
             allGates += gate
         }
-        val delegateContext = context
-        val resolver = ContentResolver.wrap(object : ContentProvider() {
-            override fun onCreate() = true
-            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
-                if (uri.pathSegments.firstOrNull() == "instances") {
-                    reads.incrementAndGet()
-                    val gate = synchronized(gates) { if (gates.isEmpty()) null else gates.removeAt(0) }
-                    if (gate != null) {
-                        gate.started.countDown()
-                        check(gate.release.await(15, TimeUnit.SECONDS)) { "The delayed search provider read was not released." }
-                        if (gate.fail) error("Deliberate stale search read failure")
-                    }
+        val delayedContext = forwardingCalendarContext(context) { uri ->
+            if (uri.pathSegments.firstOrNull() == "instances") {
+                reads.incrementAndGet()
+                val gate = synchronized(gates) { if (gates.isEmpty()) null else gates.removeAt(0) }
+                if (gate != null) {
+                    gate.started.countDown()
+                    check(gate.release.await(15, TimeUnit.SECONDS)) { "The delayed search provider read was not released." }
+                    if (gate.fail) error("Deliberate stale search read failure")
                 }
-                return delegateContext.contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)
             }
-            override fun getType(uri: Uri) = delegateContext.contentResolver.getType(uri)
-            override fun insert(uri: Uri, values: ContentValues?) = delegateContext.contentResolver.insert(uri, values)
-            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = delegateContext.contentResolver.delete(uri, selection, selectionArgs)
-            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = delegateContext.contentResolver.update(uri, values, selection, selectionArgs)
-        }.apply {
-            attachInfo(delegateContext, ProviderInfo().apply { authority = "com.android.calendar" })
-        })
-        val delayedContext = object : ContextWrapper(context) {
-            override fun getApplicationContext(): Context = this
-            override fun getContentResolver() = resolver
         }
         val repositoryField = SunlithViewModel::class.java.getDeclaredField("repo").apply { isAccessible = true }
         val originalRepository = repositoryField.get(vm)

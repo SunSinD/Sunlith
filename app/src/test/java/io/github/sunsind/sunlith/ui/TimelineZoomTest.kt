@@ -206,9 +206,6 @@ class TimelineZoomTest {
         val scroll = top + before.minuteToY(600f)
         val shown = timelineAnchor(before, top, scroll).scrollOn(after, top)
         assertEquals("10:00 stays at the top edge", 600f, after.yToMinute(shown - top), 0.01f)
-        // The old remap read the content offset as a grid offset, which moves the top by the edge room times the scale change.
-        val raw = after.minuteToY(before.yToMinute(scroll))
-        assertTrue(abs(after.yToMinute(raw - top) - 600f) > 3f)
     }
 
     /**

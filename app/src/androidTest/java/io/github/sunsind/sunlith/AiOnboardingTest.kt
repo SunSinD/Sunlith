@@ -84,14 +84,13 @@ class AiOnboardingTest {
         assertTrue(skip.visibleBounds.width() > 0 && skip.visibleBounds.height() > 0)
         skip.click()
         node(R.string.layout_setup_title)
-        assertTrue("The default must expose its selected state to accessibility.", selected(preset(R.string.layout_preset_agenda)))
+        assertTrue("The default must expose its selected state to accessibility.", selected(node(R.string.layout_preset_agenda)))
         val proceed = node(R.string.layout_continue)
         assertTrue(proceed.isEnabled)
         assertTrue(proceed.visibleBounds.height() > 0)
         proceed.click()
         awaitCalendar()
         val settings = SettingsStore(context)
-        assertEquals("sunlith", settings.layoutPreset)
         assertEquals("split", settings.monthLayout)
         assertEquals("A stock preset keeps the new continuous Week default", "continuous", settings.weekLayout)
         assertEquals(5, settings.visibleWeekDays)
@@ -111,7 +110,7 @@ class AiOnboardingTest {
             scrollToPreset(id).click()
             device.waitForIdle()
             instrumentation.uiAutomation.serviceInfo = instrumentation.uiAutomation.serviceInfo
-            assertTrue("Selected layout must expose its selected state.", selected(preset(id)))
+            assertTrue("Selected layout must expose its selected state.", selected(node(id)))
         }
         assertFalse("The duplicate Schedule preset must be absent.", device.hasObject(By.pkg(context.packageName).textStartsWith("Schedule")))
         assertFalse(uiPrefs().getBoolean("layout_setup_done", false))
@@ -122,7 +121,6 @@ class AiOnboardingTest {
         node(R.string.layout_continue).click()
         awaitCalendar()
         val settings = SettingsStore(context)
-        assertEquals("planner", settings.layoutPreset)
         assertEquals("full", settings.monthLayout)
         assertEquals("continuous", settings.weekLayout)
         assertEquals("cards", settings.dayLayout)
@@ -143,7 +141,7 @@ class AiOnboardingTest {
         node(R.string.device_link_title)
         node(R.string.device_link_consent)
         assertFalse(DeviceLink.isPaired(context))
-        assertEquals("planner", SettingsStore(context).layoutPreset)
+        assertEquals("full", SettingsStore(context).monthLayout)
         assertFalse(uiPrefs().getBoolean("computer_setup_requested", false))
         assertFalse(device.hasObject(By.pkg(context.packageName).text("Codex")))
         device.pressBack()
@@ -201,8 +199,6 @@ class AiOnboardingTest {
 
     private fun selected(node: UiObject2): Boolean =
         generateSequence(node) { it.parent }.take(5).any { it.isSelected || it.isChecked }
-
-    private fun preset(id: Int): UiObject2 = requireNotNull(device.wait(Until.findObject(By.pkg(context.packageName).textStartsWith(english.getString(id))), 10_000))
 
     private fun scrollToPreset(id: Int): UiObject2 = scrollToText(english.getString(id), startsWith = true)
 
