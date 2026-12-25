@@ -11,7 +11,7 @@ companion tests passed (1 live phone test skipped).
 
 | Artifact | SHA256 |
 | --- | --- |
-| Distribution APK | `e8709e6c70ab8036b7a7ef1371a29a994979d3d303de27044059afdc69cb0426` |
+| Distribution APK | `5287ae88498884ff0e01974709e8ff8a3ad7b8c3b3ec57965be5c64b9b6b8931` |
 | Test APK | `ef5dccdc2ce24fa63dc78b1d89df4d912896d9246afaff01886e6341178fa83b` |
 | Signing certificate | `059358bfcb9aeccb20258343b6bab48dfb88c8f30c4e19035f4c14d5b3dd9039` |
 
