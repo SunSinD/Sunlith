@@ -341,13 +341,13 @@ class CalendarExperienceTest {
         scrollToText(english.getString(R.string.beta_settings_widget)).click()
         node(By.pkg(context.packageName).text(english.getString(R.string.settings_widget_shared)))
         setProgress(english.getString(R.string.beta_widget_days), 14f)
-        assertEquals(14, settings.widgetDays)
+        awaitUi { settings.widgetDays == 14 }
         setProgress(english.getString(R.string.settings_widget_opacity), 65f)
-        assertEquals(65, settings.widgetOpacity)
+        awaitUi { settings.widgetOpacity == 65 }
         scrollToText(english.getString(R.string.beta_widget_empty_days)).click()
-        assertFalse(settings.widgetShowEmptyDays)
+        awaitUi { !settings.widgetShowEmptyDays }
         scrollToText(english.getString(R.string.beta_widget_calendar_name)).click()
-        assertTrue(settings.widgetShowCalendarName)
+        awaitUi { settings.widgetShowCalendarName }
         back()
         scrollToText(english.getString(R.string.beta_settings_about)).click()
         node(By.pkg(context.packageName).text(english.getString(R.string.about_source)))
@@ -1056,14 +1056,49 @@ class CalendarExperienceTest {
             instrumentation.uiAutomation.executeShellCommand("settings put system font_scale $scale")
                 .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { input -> input.readBytes() } }
         }
+        fun activitySettled(landscape: Boolean?, expectedScale: Float): Boolean {
+            var ready = false
+            instrumentation.runOnMainSync {
+                val current = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull()
+                if (current != null && !current.isChangingConfigurations && !current.isFinishing && !current.isDestroyed) {
+                    val config = current.resources.configuration
+                    val orientOk = when (landscape) {
+                        true -> config.orientation == Configuration.ORIENTATION_LANDSCAPE
+                        false -> config.orientation == Configuration.ORIENTATION_PORTRAIT
+                        null -> true
+                    }
+                    val decor = current.window.decorView
+                    val boundsOk = when (landscape) {
+                        true -> decor.width > decor.height
+                        false -> decor.height > decor.width
+                        null -> decor.width > 0 && decor.height > 0
+                    }
+                    val scaleOk = abs(config.fontScale - expectedScale) < 0.01f
+                    ready = orientOk && boundsOk && scaleOk
+                }
+            }
+            return ready
+        }
         try {
             setScale(2f)
+            awaitUi {
+                context.resources.configuration.fontScale >= 1.99f &&
+                    activitySettled(landscape = null, expectedScale = 2f)
+            }
             device.setOrientationLeft()
             instrumentation.runOnMainSync {
                 ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
                     .filterIsInstance<MainActivity>().firstOrNull()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             }
-            awaitUi { device.displayWidth > device.displayHeight && context.resources.configuration.fontScale >= 1.99f }
+            awaitUi {
+                device.displayWidth > device.displayHeight &&
+                    context.resources.configuration.fontScale >= 1.99f &&
+                    activitySettled(landscape = true, expectedScale = 2f)
+            }
+            instrumentation.waitForIdleSync()
+            device.waitForIdle()
+            awaitUi { activitySettled(landscape = true, expectedScale = 2f) }
             block()
         } finally {
             setScale(oldScale)
@@ -1073,7 +1108,12 @@ class CalendarExperienceTest {
             }
             device.setOrientationNatural()
             device.unfreezeRotation()
-            awaitUi { device.displayHeight > device.displayWidth && abs(context.resources.configuration.fontScale - oldScale) < 0.01f }
+            awaitUi {
+                device.displayHeight > device.displayWidth &&
+                    abs(context.resources.configuration.fontScale - oldScale) < 0.01f &&
+                    activitySettled(landscape = false, expectedScale = oldScale)
+            }
+            instrumentation.waitForIdleSync()
             device.waitForIdle()
             instrumentation.runOnMainSync {
                 ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)

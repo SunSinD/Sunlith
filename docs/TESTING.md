@@ -314,7 +314,7 @@ a requested setting as proof of the displayed direction.
 
 Fresh R14 motion evidence contains 18 clips and 3,645 encoded frames, with
 3,457 images after removing exact duplicates within each clip.
-GPT 6.1 Sol High and Opus 5.5 High reviewed the schedule paths
+Independent reviews checked the schedule paths
 on both APIs, Day and Month paths, selected Week header paths and all six pinch
 clips. No blank timeline or unexplained disappearing event was observed during
 the recorded gestures. Today and the initial event position were correct on
@@ -576,7 +576,7 @@ reported zero errors, 144 warnings and 9 hints. The desktop companion passed
 44 tests with one external opt-in skip; syntax checks passed and its production
 dependency audit found zero vulnerabilities. Distribution app/test builds,
 signatures, all 117 production/configuration freshness checks and whitespace
-checks passed. Final GPT 6.1 Sol High and Opus 5.5 High reviews found no concrete
+checks passed. Final independent reviews found no concrete
 release blocker. The build-only integrity report predates runtime verification;
 the runtime counts above come from the completed campaigns.
 
@@ -593,7 +593,7 @@ pairs across English/French profiles, and six extra midnight zoom pairs at
 checks. Feature profiles cover 344dp English, 280dp English, 344dp French,
 200% French, forced RTL French and 829dp landscape English. School checkpoints
 contain duplicates, yielding 12 distinct states per language. Fresh R14 toolbar
-captures also cover English, French and Arabic. Opus reviewed all 26 display
+captures also cover English, French and Arabic. Visual review covered all 26 display
 sheets plus raw landscape, large-text and midnight frames.
 
 The workweek toggle remains off by default and affects only the five-day paged
@@ -755,7 +755,7 @@ side by side at 1.3 font scale, in 7-day Week and in Continuous Week.
 
 Local checks passed 84 JVM tests and 44 desktop tests with one external opt-in
 skip. Lint reported zero errors. The companion dependency audit found zero
-production vulnerabilities. Code reviews by Opus 5.5 and GPT 6.1 Sol traced
+production vulnerabilities. Independent code reviews traced
 paged Week, Continuous Week and Day, including large text and RTL.
 
 Known limits: lanes can narrow to 20dp, so short overlapping events may show
@@ -797,7 +797,7 @@ after the upgrade.
 Local checks passed 81 JVM tests, distribution app/test builds and 44 desktop
 tests with one external opt-in skip. Lint reported zero errors. The companion
 dependency audit found zero production vulnerabilities. Earlier display runs
-for this version, reviewed by Opus 5.5 and GPT 6.1 Sol, passed at normal,
+for this version, verified by independent reviews, passed at normal,
 narrow, wide, landscape, large-text and RTL layouts.
 
 Known limits: no physical Fold5 fold/unfold check and no frame-timing claim
@@ -1609,7 +1609,7 @@ Version code `10` uses the same signing certificate as v0.4.0. The earlier code-
 
 The API 30 skips are wallpaper-based Material You colors and the external desktop fixture. API-level annotations exclude the French app-locale and notification-permission cases there. The API 36 skips are the external desktop fixture and permission recovery; both passed separately afterward. Custom demo and performance status messages are excluded from test counts.
 
-New regression coverage checks the three-day month boundary with fixed Monday-first and Sunday-first dates, date rollover without replacing an explicitly chosen date, Today in scrolling and fitting full-month layouts, launcher choices and disk persistence, interrupted-switch repair, recreation, rollback and reopening an active document picker from the launcher. The Appearance test taps the actual icon tiles and waits for the recreated activity. The fitting-grid Today case reproduced Opus's final review finding before the fix, then passed afterward. Both final full suites include that fix. Earlier stopped runs and the first document-picker test setup failure are excluded; the picker test now discovers the actual DocumentsUI window instead of requiring PackageManager visibility.
+New regression coverage checks the three-day month boundary with fixed Monday-first and Sunday-first dates, date rollover without replacing an explicitly chosen date, Today in scrolling and fitting full-month layouts, launcher choices and disk persistence, interrupted-switch repair, recreation, rollback and reopening an active document picker from the launcher. The Appearance test taps the actual icon tiles and waits for the recreated activity. The fitting-grid Today case reproduced the final review finding before the fix, then passed afterward. Both final full suites include that fix. Earlier stopped runs and the first document-picker test setup failure are excluded; the picker test now discovers the actual DocumentsUI window instead of requiring PackageManager visibility.
 
 The running calendar has a stable main activity behind a short launcher activity. Disabling the original direct launcher alias on Android 11 had finished the open app despite `DONT_KILL_APP`; the separate launcher activity fixed that observed behavior. Removing `CLEAR_TOP` also preserves an open document picker when returning from Home. Tests cover both the sequential alias update on API 30 and the atomic update on API 36. Startup repairs an interrupted switch on activity recreation as well as a fresh launch.
 
@@ -1628,7 +1628,7 @@ A 25ms main-thread heartbeat observed maximum lateness of 281ms on API 30 and 19
 
 The desktop integration exercised scope restrictions, timed/all-day creation, idempotent retries, reads, edits, stale revisions, recurring-series safeguards, import deduplication and deletion. Its isolated calendars and pairing were removed, along with private desktop fixture files and ADB forwarding. No personal events or phone pairing were accessed. Fold display size, density and font scale were restored after testing.
 
-Opus 5.5 High and GPT 6.1 Sol High independently reviewed the changes and earlier requirements. Concrete findings were fixed and included in the final runs. Samsung home-screen shortcut migration, icon-launch/splash animation, physical Fold posture changes, Wi-Fi/Tailscale delivery and manufacturer battery restrictions still require a real phone. Some launchers may require adding the home-screen shortcut again after an icon change. The existing timeline limits described above remain.
+Independent reviews checked the changes and earlier requirements. Concrete findings were fixed and included in the final runs. Samsung home-screen shortcut migration, icon-launch/splash animation, physical Fold posture changes, Wi-Fi/Tailscale delivery and manufacturer battery restrictions still require a real phone. Some launchers may require adding the home-screen shortcut again after an icon change. The existing timeline limits described above remain.
 
 Version 0.5.0 APK SHA-256:
 
@@ -1724,8 +1724,7 @@ and ADB forwarding were removed. Both emulators were stopped after restoring
 display settings. No personal calendar or phone pairing was accessed. A
 158-file fingerprint was unchanged throughout frozen runtime verification.
 
-Opus 5.5 High, GPT 6.1 Sol High, Muse Wonder and Gemini 4 Argon independently
-reviewed the final source, artifacts and runtime evidence after these runs.
+Four independent reviews checked the final source, artifacts and runtime evidence after these runs.
 All four reported no release blockers within their respective scopes: calendar
 behavior and rendered layouts; lifecycle and regressions; connection, icons and
 packaging; settings, accessibility and localization. These were read-only reviews,
